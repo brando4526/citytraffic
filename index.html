@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#193156">
+    <link rel="icon" href="data:,">
+    <title>Meridian &mdash; Blue Hour</title>
+    <style>
+      body { margin: 0; background: #101e36; color: #e2eeff; font: 14px system-ui; }
+      canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; cursor: grab; }
+      canvas:active { cursor: grabbing; }
+      #status { position: fixed; inset: 0; display: grid; place-items: center; padding: 2rem; }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="Blue hour in Meridian. Drag to look around, double-click to recenter. Space pauses or resumes traffic."></canvas>
+    <div id="status" role="status">Loading Meridian&hellip;</div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
