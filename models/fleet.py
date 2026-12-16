@@ -11,6 +11,7 @@ class Model:
         self.faces = []
         self.surfaces = []
         self.axles = []
+        self.seats = []
 
     def loft(self, material, rings, smooth=True):
         base = len(self.vertices)
@@ -103,6 +104,8 @@ class Model:
             poly.use_smooth = smooth
         mesh.update()
         obj = bpy.data.objects.new(self.name, mesh)
+        if self.seats:
+            obj['seats'] = self.seats
         scene.collection.objects.link(obj)
         return obj
 
@@ -176,13 +179,79 @@ def saloon():
     return m
 
 
+def rider():
+    m = Model('Rider')
+    # Origin on the seat cushion; the rider faces +Z.
+    m.loft('Jacket', [[(w*cos(a*pi/5), y, z-d*sin(a*pi/5)) for a in range(10)]
+                      for y, w, d, z in ((0,.16,.13,0),(.37,.19,.119,-.027),
+                                         (.5,.18,.104,-.047),(.566,.092,.081,-.04))])
+    def head(material, profile):
+        m.loft(material, [[(w*cos(a*pi/6), y, z-d*sin(a*pi/6)) for a in range(12)]
+                          for y, w, d, z in profile])
+    head('Skin', [(.537,.056,.065,-.02),(.619,.052,.057,-.011),
+                  (.632,.055,.071,.026),(.693,.086,.098,.013),
+                  (.763,.089,.1,.007),(.821,.073,.079,-.004)])
+    head('Trim', [(.668,.069,.047,-.054),(.746,.095,.078,-.028),
+                  (.785,.094,.108,.003),(.837,.071,.083,-.009),(.855,.034,.042,-.013)])
+    m.box('Skin',0,.703,.113,.032,.043,.029)
+    for s in (-1,1):
+        m.box('Trim',s*.037,.735,.101,.039,.009,.012)
+        m.box('Skin',s*.088,.712,-.002,.019,.047,.023)
+        m.line('Jacket',[(s*.156,.468,-.038),(s*.19,.182,.033),(s*.12,.139,.284)],.061)
+        m.box('Skin',s*.102,.139,.306,.083,.069,.103)
+        m.line('Seat',[(s*.089,.068,.01),(s*.104,.04,.39),(s*.11,-.347,.425)],.087)
+    return m
+
+
+def cabin(m):
+    def seat(x, z):
+        m.box('Seat',x,1.286,z,.442,.102,.413)
+        m.box('Upholstery',x,1.569,z-.193,.435,.622,.099,.04)
+        m.box('Seat',x,1.853,z-.197,.37,.09,.087)
+        m.box('Rail',x,1.896,z-.197,.269,.027,.031)
+        m.seats.extend((x,1.337,z))
+
+    # Driver, instrument binnacle and tilted steering wheel.
+    seat(.725,4.84)
+    m.box('Trim',0,1.372,5.52,2.504,.29,.457,.079)
+    m.box('Seat',.718,1.541,5.41,.744,.204,.267,.077)
+    m.box('Interior',.718,1.591,5.273,.347,.028,.012)
+    m.line('Trim',[(.725,1.331,5.51),(.725,1.687,5.235)],.043)
+    m.line('Trim',[(.725+.194*cos(i*pi/8),1.687+.123*sin(i*pi/8),
+                    5.235+.149*sin(i*pi/8)) for i in range(17)],.021)
+    m.box('Seat',0,1.99,-5.674,2.58,1.504,.092)
+    m.box('Lining',0,2.928,-5.672,2.591,.403,.091)
+    for s in (-1,1):
+        m.box('Seat',s*.782,1.059,-.288,.346,.36,10.46)
+        m.box('Lining',s*1.203,2.901,0,.281,.315,11.36,.071)
+        m.box('Interior',s*.99,2.949,0,.121,.083,11.21)
+        m.box('Interior',s*1.327,2.734,0,.032,.035,11.19)
+        m.box('Rail',s*.55,2.587,-.21,.048,.048,10.47)
+        for z in (-5.21,-3.63,-2.77,-1.91,-1.05,.223,1.08,1.94,2.8,3.66):
+            if s == -1 and z in (-1.05,3.66):
+                continue
+            seat(s*1.021,z)
+            seat(s*.552,z)
+        for z in (-5.378,-3.856,-2.12,.027,1.74,3.465):
+            m.line('Rail',[(s*.319,1.281,z),(s*.319,2.386,z),
+                           (s*.55,2.587,z),(s*.55,3.044,z)],.022)
+        for i in range(9):
+            z = i*1.04-4.31
+            m.box('Trim',s*.55,2.487,z,.022,.21,.032)
+            m.box('Rail',s*.55,2.373,z,.034,.044,.146)
+
+
 def express():
     m = Model('Express')
     m.add_axles(1.409, .521, (3.167, -2.502, -3.568))
-    m.box('Coach', 0,1.802,0,2.73,3.105,11.61,.248)
+    m.box('Coach',0,.57,0,2.73,.641,11.61,.102)
+    m.box('Coach', 0,3.187,0,2.73,.335,11.61,.154)
+    m.box('Lining',0,3.008,0,2.633,.064,11.443)
+    m.box('Seat',0,.89,0,2.663,.029,11.489)
     m.box('Trim', 0,.316,0,2.714,.22,11.56,.103)
-    m.box('Glass', 0,2.235,0,2.76,1.838,11.69,.211)
-    m.box('Glass', 0,1.974,5.652,2.612,2.217,.421,.184)
+    m.box('BusGlass',0,2.144,0,2.76,1.892,11.722,.163)
+    m.box('Trim',0,1.233,5.798,2.465,.297,.145,.055)
+    cabin(m)
     m.box('Trim', 0,2.862,5.839,2.22,.471,.074,.031)
     m.box('Trim', 0,1.176,5.86,2.29,.126,.042,.017)
     m.box('Chrome', 0,.844,5.818,2.21,.035,.02)
@@ -192,6 +261,8 @@ def express():
     for y in range(5):
         m.box('Seam', 0,.92+y*.069,-5.831,1.887,.018,.023)
     for s in (-1,1):
+        m.box('Coach',s*1.323,1.055,0,.084,.55,11.541)
+        m.box('Coach',0,1.055,s*5.72,2.708,.55,.17,.06)
         m.box('Plate',0,.466,s*5.826,.476,.144,.015)
         m.box('Trim',s*.946,.672,5.805,.586,.165,.076,.036)
         m.line('LED', [(s*.682,.66,5.849), (s*1.079,.686,5.849), (s*1.207,.768,5.813)], .033)
@@ -201,18 +272,15 @@ def express():
         m.box('Chrome',s*1.342,3.128,0,.027,.048,11.21)
         m.box('Cobalt',s*1.366,1.158,0,.026,.211,11.21)
         m.box('Trim',s*1.371,1.287,0,.022,.07,11.226)
+        m.box('Trim',s*1.374,3.062,0,.044,.147,11.395)
+        m.box('Trim',s*1.374,1.326,0,.044,.123,11.395)
+        for z in (-5.629,5.629):
+            m.box('Trim',s*1.351,2.19,z,.088,1.79,.156)
         for j in range(10):
             z = j*1.102-4.93
             m.box('Trim',s*1.384,2.231,z,.022,1.792,.069)
-            m.box('Interior',s*1.383,2.929,z+.54,.016,.037,.919)
-            m.box('Seat',s*1.382,1.53,z+.47,.013,.35,.507)
-            m.box('Alloy',s*1.393,2.791,z+.54,.016,.023,1.02)
+            m.box('Alloy',s*1.393,2.791,z,.016,.023,1.102)
             m.box('Seam',s*1.394,2.13,z,.017,1.53,.021)
-        for z in (-4.41, -.55, 4.44):
-            m.box('Trim',s*1.388,1.65,z,.026,2.72,1.214)
-            for t in (-1, 1):
-                m.box('Glass',s*1.407,1.699,z+t*.29,.014,2.48,.515)
-                m.box('Chrome',s*1.416,1.135,z+t*.29,.008,.031,.506)
         m.line('Trim', [(s*1.19,2.654,5.5),(s*1.564,2.686,5.491),(s*1.589,2.481,5.62)], .036)
         m.box('Trim',s*1.574,2.287,5.654,.163,.427,.242,.065)
         m.line('Trim', [(s*.2,1.082,5.894),(s*.67,1.256,5.896),(s*.97,1.992,5.894)],.024)
@@ -222,6 +290,12 @@ def express():
             m.box('Chrome',s*1.371,.82,-2.3+j*2.15,.014,.021,2.12)
         for z in (-5.02,1.35,5.16):
             m.box('Amber',s*1.374,.531,z,.025,.061,.137)
+    for z in (-4.38,-1.073,4.437):
+        m.box('Trim',-1.381,.822,z,.049,1.011,1.102)
+        m.box('Trim',-1.388,2.173,z,.032,1.728,.052)
+        for t in (-1, 1):
+            m.box('Chrome',-1.416,1.135,z+t*.27,.008,.031,.469)
+            m.box('Rail',-1.284,1.838,z+t*.475,.039,1.047,.042)
     for z, d in ((2.988,2.33),(-2.683,3.29)):
         m.box('Coach',0,3.403,z,1.921,.238,d,.089)
         for j in range(9):
@@ -315,7 +389,7 @@ objects = []
 materials = {}
 try:
     window.scene = stage
-    for model in (saloon(), express(), maglev(True), maglev(False), skimmer(), commuter()):
+    for model in (saloon(), express(), rider(), maglev(True), maglev(False), skimmer(), commuter()):
         body = model.build(stage, materials)
         objects.append(body)
         for i, (axle, position) in enumerate(model.axles):
@@ -330,7 +404,7 @@ try:
     bpy.context.view_layer.update()
     status = bpy.ops.export_scene.gltf(filepath=output, export_format='GLB',
                                        use_active_scene=True, export_yup=True,
-                                       export_cameras=False, export_lights=False)
+                                       export_cameras=False, export_lights=False, export_extras=True)
     if 'FINISHED' not in status:
         raise RuntimeError(str(status))
     result = {obj.name: len(obj.data.polygons) for obj in objects}

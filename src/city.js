@@ -152,6 +152,14 @@ function district(scene, random, {box,beam}) {
       if (s===1 && i===6) continue;
       tower(x,z,17,22,h, {floor:3.6,brightness:1.32});
       box(x,h,z,17.7,.7,22.8,silver);
+      box(x,h+.44,z,17.12,.18,22.21,slate);
+      box(x-s*8.71,h+.52,z,.23,.37,22.8,steel);
+      for (const dz of [-6.2,6.2]) {
+        const vent = x-s*(i%2 ? 4.3 : 5.7);
+        box(vent,h+.86,z+dz,1.68,.79,2.78,steel);
+        box(vent,h+1.27,z+dz,1.78,.092,2.87,silver);
+        for(let j=-2;j<=2;j++) box(vent-s*.845,h+.88+j*.107,z+dz,.064,.056,2.53,slate);
+      }
       box(x,h-.48,z,17.68,.086,22.8,ice,1.54);
       box(x,4.5,z,18,.76,22.8,steel);
       box(x,4.04,z,18,.105,22.8,pearl,2.2);
@@ -275,8 +283,45 @@ function foliageMap(random) {
   return map;
 }
 
+function stopDisplays(scene, stops) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.canvas.width = 256;
+  ctx.canvas.height = 512;
+  ctx.fillStyle = '#172635';
+  ctx.fillRect(0,0,256,512);
+  ctx.fillStyle = '#ffb34d';
+  ctx.fillRect(0,0,256,10);
+  ctx.font = 'bold 76px sans-serif';
+  ctx.fillText('M24',18,88);
+  ctx.fillStyle = '#ccd7d3';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText('CENTRAL',18,134);
+  ctx.fillRect(0,164,256,311);
+  ctx.fillStyle = '#286787';
+  ctx.fillRect(37,204,7,224);
+  ctx.font = 'bold 18px sans-serif';
+  ['Meridian','Exchange','Civic Center','Park North','Central'].forEach((name,i)=>{
+    const y = 204+i*56;
+    ctx.beginPath();
+    ctx.arc(40,y,10,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillText(name,66,y+6);
+  });
+  const map = new THREE.CanvasTexture(ctx.canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const panels = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.04,2.08),
+    new THREE.MeshBasicMaterial({map}),stops.length);
+  stops.forEach(([x,z,yaw],i)=>{
+    panels.setMatrixAt(i,new THREE.Matrix4().makeRotationY(yaw)
+      .setPosition(x+.083*Math.sin(yaw),1.59,z+.083*Math.cos(yaw)));
+  });
+  scene.add(panels);
+}
+
 function avenues(scene, random, {box,beam}) {
   const pools = [];
+  const stops = [];
   for(const [x,w] of [[0,.55],[11.03,1.14],[15.55,1.62],[-8.04,.86]]) {
     box(x,.11,-122,w,.22,268,0x71819a);
     box(x,.246,-122,w*.84,.16,268,0x223b38);
@@ -293,6 +338,13 @@ function avenues(scene, random, {box,beam}) {
       for(let j=-3;j<=3;j++) box(curb,3.29,z+j,2.38,.033,.048,silver);
       box(curb,2.956,z,2.211,.051,7.62,pearl,2.21);
       box(curb,.554,z,.577,.176,4.25,steel);
+      const boardZ = z+3.51;
+      const yaw = -Math.sign(x)*.47;
+      box(curb,1.59,boardZ,1.16,2.31,.156,slate,0,yaw);
+      box(curb,.396,boardZ,1.04,.33,.198,steel,0,yaw);
+      stops.push([curb,boardZ,yaw]);
+      box(curb+Math.sign(x)*.266,.92,z,.088,.56,4.25,steel);
+      for (const dz of [-1.75,0,1.75]) box(curb,.697,z+dz,.49,.039,.055,silver);
       pools.push([curb,z,4,11,0xffb56f,.42]);
       for(const s of [-1,1]) {
         box(curb,1.58,z+3.122*s,.135,2.756,.134,steel);
@@ -300,6 +352,7 @@ function avenues(scene, random, {box,beam}) {
       }
     }
   }
+  stopDisplays(scene,stops);
 
   const foliage = [];
   for(const [x,gap] of [[-13.45,8],[21.15,9],[11.03,13]]) {

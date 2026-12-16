@@ -2,8 +2,11 @@ import * as THREE from 'three';
 
 export const vehicleLayer = 1;
 
-function glazing(scene) {
+function glazing(scene, bus = false) {
   return new THREE.ShaderMaterial({
+    defines: bus ? { BUS_GLASS: 1 } : {},
+    transparent: bus,
+    depthWrite: !bus,
     uniforms: {
       city: { value: scene.environment }, haze: {value: scene.fog.color},
       density: {value:scene.fog.density}
@@ -29,9 +32,18 @@ function glazing(scene) {
         r.x += .085*sin(p.z*.16) + .045*local.x;
         r.y -= .08*cos(p.x*.23);
         vec3 env = textureCube(city,r).rgb;
-        vec3 view = normalize(localRay);
         vec3 c = vec3(.003,.008,.014) + min(env,vec3(3.5)) * (.21+f*.61);
-        if(local.y>1.55 && local.y<2.72 && abs(local.x)>1.35) {
+        float opacity = 1.;
+        #ifdef BUS_GLASS
+        // One front-facing layer of tinted glass over the actual cabin.
+        float frit = 1.-smoothstep(1.31,1.47,local.y) + smoothstep(2.79,3.02,local.y);
+        opacity = min(1.,.43+.41*f+.55*frit);
+        c += min(env,vec3(1.5))*.13 + vec3(.008,.018,.024);
+        c += vec3(.145,.089,.037)*exp(-abs(local.y-2.74)*6.);
+        c *= (1.-.83*frit);
+        #else
+        vec3 view = normalize(localRay);
+        if(local.y>1.55 && local.y<2.72 && abs(local.x)>1.5) {
           // Recess the seat backs, passengers and grab rails behind the glazing.
           vec2 cabin = local.zy + view.zy * (.38/max(.38,abs(view.x)));
           float seat = floor(cabin.x/1.12);
@@ -52,16 +64,36 @@ function glazing(scene) {
           float transmission = smoothstep(.14,.21,length(seat));
           c += vec3(.011,.015,.016)*transmission*smoothstep(.63,.98,cabin.y)*(1.-f);
         }
-        if(abs(local.z)>5.83 && abs(local.z)<5.87) {
-          vec2 g = local.xy + view.xy*.35;
-          c += vec3(.023,.019,.016)*smoothstep(1.53,1.82,g.y);
-          c += vec3(.031,.033,.044)*(1.-smoothstep(0.,.18,abs(g.y-1.41)));
-          c *= 1.-.47*smoothstep(.126,.15,g.x)*(1.-smoothstep(1.82,1.91,g.y));
-        }
+        #endif
         float d = length(p-cameraPosition)*density;
-        gl_FragColor = vec4(mix(c,haze,1.-exp(-d*d)),1.);
+        gl_FragColor = vec4(mix(c,haze,1.-exp(-d*d)),opacity);
       }`
   });
+}
+
+function streetLighting(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    vec3 world = cameraPosition - vViewPosition * mat3(viewMatrix);
+    vec3 lamp = vec3(world.x<0. ? -10.96 : (world.x<14.08 ? 9.6 : 18.56),6.15,0.) - world;
+    lamp.z = 11.-mod(world.z+26.,22.);
+    float spill = (1.-smoothstep(7.,11.,abs(lamp.z))) * (1.-smoothstep(3.,6.,world.y));
+    spill *= 22./(6.+dot(lamp,lamp));
+    vec3 l = normalize(mat3(viewMatrix)*lamp);
+    float spec = max(0.,dot(normal,normalize(l+normalize(vViewPosition))));
+    vec3 light = diffuseColor.rgb * max(0.,dot(normal,l))*.42 + vec3(3.8*pow(spec,96.));
+    float deck = (1.-smoothstep(1.8,3.8,abs(world.x-15.55))) * (1.-smoothstep(5.,7.,world.y));
+    outgoingLight *= (1.-.45*deck)*(.54+.46*smoothstep(.15,1.22,world.y));
+    outgoingLight += light * vec3(1.,.57,.255) * spill;
+    #include <opaque_fragment>
+  `);
+}
+
+function cabinLighting(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float overhead = .22 + .78*max(0.,dot(normal,viewMatrix[1].xyz));
+    outgoingLight += diffuseColor.rgb*vec3(1.36,.94,.55)*overhead;
+    #include <opaque_fragment>
+  `);
 }
 
 function surfaces(scene) {
@@ -71,12 +103,16 @@ function surfaces(scene) {
   function lit(color, intensity) {
     return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
   }
-  return {
+  const materials = {
     Paint: new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:.59,roughness:.213,
       clearcoat:.92,clearcoatRoughness:.125,envMapIntensity:1.54}),
     Coach: finish(0xe3edff,.36,.29,1.26),
     Cobalt: finish(0x194c9a,.48,.23),
     Glass: glazing(scene),
+    BusGlass: glazing(scene,true),
+    Rail: new THREE.MeshStandardMaterial({color:0xf5ba68,metalness:.48,roughness:.32,emissive:0x80512c}),
+    Upholstery: new THREE.MeshLambertMaterial({color:0x264b62,emissive:0x10252c}),
+    Lining: new THREE.MeshLambertMaterial({color:0x887e72,emissive:0xab8965}),
     Tire: finish(0x10121d,0,.81),
     Chrome: finish(0xd6e2ee,.88,.17,2.14),
     Trim: finish(0x141b27,.43,.42),
@@ -93,6 +129,9 @@ function surfaces(scene) {
     Ruby: lit(0xff1a29,.9),
     Interior: lit(0xffe7bf,1.34)
   };
+  materials.Paint.onBeforeCompile = materials.Coach.onBeforeCompile = streetLighting;
+  materials.Upholstery.onBeforeCompile = cabinLighting;
+  return materials;
 }
 
 function destination() {
@@ -218,6 +257,25 @@ function groundEffects(scene, cars, people, noise) {
 }
 
 const paint = [0xdce7fc,0x434952,0xaab7c2,0x703339,0xf4efe6,0x325975,0x202733,0xb6a896];
+const jackets = [0x283341,0x364054,0x8f5146,0x929eb0,0x242631,0x3c6667,0x94714b];
+const skinTones = [0xbe9074,0x865b47,0xcba287,0x674439,0xa0765a];
+
+function passengers(seats, bus) {
+  const riders = [];
+  for (let i=0; i<seats.length; i+=3) {
+    // The first seat is the driver. Occupancy stays fixed when a route wraps.
+    const seed = (bus+1)*173 + i*37;
+    if (i && THREE.MathUtils.seededRandom(seed) > .42) continue;
+    const pose = new THREE.Matrix4().makeRotationY(i ? (THREE.MathUtils.seededRandom(seed+1)-.5)*.52 : 0);
+    pose.scale(new THREE.Vector3(.84+.17*THREE.MathUtils.seededRandom(seed+3),
+      .88+.18*THREE.MathUtils.seededRandom(seed+2),1));
+    pose.setPosition(seats[i],seats[i+1],seats[i+2]);
+    riders.push({pose, Jacket:new THREE.Color(i ? jackets[seed%jackets.length] : 0x264369),
+      Skin:new THREE.Color(skinTones[seed%skinTones.length])});
+  }
+  return riders;
+}
+
 const lanes = [
   // lateral offset, speed toward camera, initial distances, bus route
   [ 2.84, 10.5,[16,47,67,82,105,137,157,176,197,210]],
@@ -249,18 +307,27 @@ export function createTraffic(scene, fleet, noise) {
     Array.from({length:10},(_,j)=>({
       x, speed: i%2 ? .87 : -.69,
       distance: 22*j + 13*Math.sin(j*14+i),
-      color: new THREE.Color([0x283341,0x364054,0x8f5146,0x929eb0,0x242631][(j+i)%5])
+      color: new THREE.Color(jackets[(j+i)%jackets.length])
     })));
   const effects = groundEffects(scene,cars.length,commuters.length,noise);
-  function model(root, size) {
+  function model(root, size, riders) {
     const parts = [];
     for (const part of root.children) {
       if (!part.isMesh) continue;
       const key = part.material.name.replace(/^Fleet_/,'');
       if (!materials[key]) throw new Error(`Unknown fleet material: ${key}`);
-      const material = root.name==='Commuter' ? walkingMaterial(materials[key]) : materials[key];
+      let material = materials[key];
+      if (root.name==='Commuter') material = walkingMaterial(material);
+      if (riders) {
+        material = material.clone();
+        material.onBeforeCompile = cabinLighting;
+      }
       const mesh = batch(part.geometry,material,size);
-      mesh.userData.tinted = key==='Paint' || key==='Jacket';
+      if (riders && (key==='Skin' || key==='Jacket')) {
+        material.color.set(0xffffff);
+        riders.forEach((rider,i) => mesh.setColorAt(i,rider[key]));
+      }
+      mesh.userData.tinted = key==='Paint' || (key==='Jacket' && !riders);
       parts.push(mesh);
     }
     return { parts, count:0 };
@@ -276,6 +343,14 @@ export function createTraffic(scene, fleet, noise) {
       instances[name+'Axle'] = model(axles[0],size*axles.length);
     }
   }
+  const seats = fleet.getObjectByName('Express').userData.seats;
+  if (!seats?.length || seats.length%3 !== 0) throw new Error('Missing or invalid Express seat anchors');
+  const riders = cars.flatMap((car,i) => {
+    if (!car.bus) return [];
+    car.riders = passengers(seats,i);
+    return car.riders;
+  });
+  instances.Rider = model(fleet.getObjectByName('Rider'),riders.length,riders);
   const sign = new THREE.PlaneGeometry(2.02,.345);
   sign.translate(0,2.861,5.884);
   instances.Express.parts.push(batch(sign,destination(),cars.length));
@@ -301,7 +376,7 @@ export function createTraffic(scene, fleet, noise) {
     }
   }
   const matrix = new THREE.Matrix4();
-  const axleMatrix = new THREE.Matrix4();
+  const partMatrix = new THREE.Matrix4();
   const scaleVector = new THREE.Vector3();
   function write(model, transform, color) {
     for(const part of model.parts) {
@@ -344,8 +419,13 @@ export function createTraffic(scene, fleet, noise) {
       const body = place(name,car.x,.014,z,car.speed>0?0:Math.PI,car.color);
       for (const pivot of instances[name].pivots) {
         // The hub height is the tire radius. Use unwrapped distance for continuous rolling.
-        axleMatrix.makeRotationX(Math.abs(travel)/pivot.y).setPosition(pivot).premultiply(body);
-        write(instances[name+'Axle'],axleMatrix);
+        partMatrix.makeRotationX(Math.abs(travel)/pivot.y).setPosition(pivot).premultiply(body);
+        write(instances[name+'Axle'],partMatrix);
+      }
+      if (car.bus) {
+        for (const rider of car.riders) {
+          write(instances.Rider,partMatrix.multiplyMatrices(body,rider.pose));
+        }
       }
       effects.add(car.x,z,car.speed>0,car.bus);
     }
@@ -367,7 +447,7 @@ export function createTraffic(scene, fleet, noise) {
       for(const mesh of model.parts) {
         mesh.count = model.count;
         mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        if (mesh.userData.tinted) mesh.instanceColor.needsUpdate = true;
       }
       model.count = 0;
     }

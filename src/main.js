@@ -58,7 +58,7 @@ function createFilm(renderer, scene, camera) {
     type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter
   });
   const velocity = vehicleMotion(frame.depthTexture);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .26, .32, .84);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .23, .46, .79);
   const finish = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
       image: { value: frame.texture }, depth: { value: frame.depthTexture },
@@ -128,13 +128,13 @@ function createFilm(renderer, scene, camera) {
         c *= occlusion(p,normal,grain);
         // Cool skylight in the shadows, warmer practical lights above middle grey.
         float luma = dot(c,vec3(.2126,.7152,.0722));
-        c = mix(vec3(luma),c,.92);
-        c *= mix(vec3(.84,1.04,1.02),vec3(1.14,1.03,.92),smoothstep(.045,.55,luma));
+        c = mix(vec3(luma),c,.96);
+        c *= mix(vec3(.81,1.02,1.05),vec3(1.16,1.035,.90),smoothstep(.045,.55,luma));
         vec2 xy = vUv - .5;
-        c *= .96 - .72 * dot(xy,xy);
+        c *= 1.01 - .84 * dot(xy,xy);
         // Filmic toe and shoulder in linear light, before display encoding.
-        c = c * (2.4*c+.071) / (c * (2.4*c+.72)+.24);
-        c += vec3(.001,.0018,.003);
+        c = c * (2.45*c+.055) / (c * (2.45*c+.68)+.245);
+        c += vec3(.0015,.0024,.0038);
         gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
         gl_FragColor.rgb += (grain - .5) * .015;

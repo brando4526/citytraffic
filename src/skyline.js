@@ -17,8 +17,8 @@ export function sky(scene, noise) {
         vec3 d = normalize(ray);
         float t = clamp(d.y, 0., 1.);
         float glow = pow(max(dot(d,normalize(vec3(-.16,.16,-1.))),0.),12.);
-        vec3 sky = mix(vec3(.012,.041,.119),vec3(.185,.40,.66),exp(-t*3.1));
-        sky += (vec3(.38,.17,.105)+glow*vec3(1.05,.43,.15))*exp(-t*t*9.);
+        vec3 sky = mix(vec3(.009,.034,.105),vec3(.182,.39,.69),exp(-t*3.1));
+        sky += (vec3(.34,.146,.092)+glow*vec3(1.48,.49,.135))*exp(-t*t*9.);
         // Project layered cirrus onto a high cloud deck, not the screen.
         vec2 uv = d.xz / (t+.08) * vec2(.006,.013);
         float cloud = 0.;
@@ -28,9 +28,9 @@ export function sky(scene, noise) {
           uv = mat2(1.88,.79,-.79,1.88)*uv;
           weight *= .51;
         }
-        float veil = smoothstep(.38,.74,cloud)*smoothstep(.035,.24,t);
-        vec3 rim = vec3(.46,.27,.19)*glow*exp(-t*t*3.);
-        sky = mix(sky,sky*.53 + vec3(.055,.068,.089)+rim,veil);
+        float veil = smoothstep(.42,.69,cloud)*smoothstep(.035,.24,t);
+        vec3 rim = vec3(.61,.29,.19)*glow*exp(-t*t*3.);
+        sky = mix(sky,sky*.42 + vec3(.049,.061,.086)+rim,veil);
         sky *= 1. - .91*smoothstep(.0,.106,-d.y);
         gl_FragColor = vec4(sky,1.);
       }`
@@ -284,6 +284,9 @@ export function curtainWalls(scene, random) {
                            height*1.35 + .035);
         lookup.x += sin(floor(tile.x*2.) * 71.) * .0009;
         lookup.y += sin(floor(tile.y)*17. + floor(tile.x*.5)) * .003;
+        // A shallow bow in each glazing unit breaks up the reflected skyline.
+        vec2 bow = sin(tile*vec2(12.56637,6.283185));
+        lookup += bow*vec2(.0013,.006)*(1.-smoothstep(.035,.12,fwidth(tile.x)));
         vec3 reflected = texture2D(city,lookup).rgb;
         vec3 sky = mix(vec3(.37,.55,.74), vec3(.076,.17,.34), height);
         float dusk = pow(max(dot(reflection,normalize(vec3(-.16,.16,-1.))),0.),8.);
@@ -312,7 +315,9 @@ export function curtainWalls(scene, random) {
           float mask = shop ? 1. : smoothstep(.43,.56,window.b)*smoothstep(.05,.15,min(uv.y,1.-uv.y));
           light = mix(light,inside*(lamps + vec3(.008,.014,.03))*mask,detail);
         }
+        float reveal = mix(.7,1.,smoothstep(.01,.17,.5-abs(fract(tile.x*2.)-.5)));
         vec3 c = glass + light * style.z * (1.-.54*fresnel);
+        if (!shop) c *= mix(reveal,1.,smoothstep(.04,.17,footprint));
         c *= mix(.48,1.,smoothstep(0.,20.,world.y));
         float d = length(world - cameraPosition)*density;
         float mist = d*d*(.64+.68*exp(-world.y*.025));

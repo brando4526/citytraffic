@@ -68,6 +68,21 @@ export function createRoad(scene, noise) {
           paint += line(x+7.43,.046)+line(x+11.73,.043)+line(x-19.21,.049);
           float pigment = clamp(.76+grain*.72+grooves*.34-.26*wet,0.,1.);
           c += paint * vec3(.235,.261,.28) * pigment;
+          // Reflectors sit between the lane dashes; water gathers along the curb.
+          float divider = min(abs(x-4.32),min(abs(x-7.35),abs(x+3.992)));
+          float stud = line(divider,.063)*line(mod(p.y+4.,6.)-3.,.096);
+          c += vec3(.74,.85,.92)*stud*(1.-smoothstep(30.,90.,d));
+          float gutter = min(abs(x+11.68),abs(x-19.24));
+          float drain = line(gutter,.18)*line(mod(p.y+6.,17.)-8.5,.44);
+          float slots = line(mod(p.y,.108)-.054,.024);
+          c = mix(c,vec3(.065,.074,.085)*(1.-.88*slots),drain);
+          // Iron utility covers, a recessed rim and raised diagonal tread.
+          vec2 lid = vec2(x-5.46,mod(p.y+34.,42.)-21.);
+          float radius = length(lid);
+          float tread = line(mod(lid.x+lid.y,.078)-.039,.012);
+          vec3 iron = c*.42+vec3(.028+.027*tread+.034*grain);
+          iron *= 1.-.78*line(radius-.319,.019);
+          c = mix(c,iron,line(radius,.377)*(1.-smoothstep(35.,85.,d)));
           c *= .56 + .44*smoothstep(1.55,3.9,abs(x-15.55));
           gl_FragColor = vec4(mix(c,fogColor,smoothstep(120.,435.,d)),1.);
         }`
