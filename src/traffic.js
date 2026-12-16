@@ -99,10 +99,33 @@ function walkingMaterial(base) {
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
       vec3 transformed = position;
-      float phase = instanceMatrix[3].z * 5.1;
-      float leg = max(.89 - position.y, 0.);
-      transformed.z += (.86 * cos(phase) - 1.) * leg * .29 * sign(position.x);
-      transformed.y += .067 * leg * max(0., sin(phase)*sign(position.x));
+      // One metre per cycle, measured along the commuter's local +Z in either lane.
+      float travel = dot(instanceMatrix[3].xz, instanceMatrix[2].xz);
+      const float stance = .52;
+      // Rise at mid-stance and keep a little bend in the knees at contact.
+      float bob = .014 * cos(4. * PI * (fract(travel) - .5 * stance));
+      if (position.y > .7) {
+        transformed.y += bob;
+      } else {
+        float side = sign(position.x);
+        float phase = fract(travel + (side < 0. ? .5 : 0.));
+        float swing = max(0., (phase - stance) / (1. - stance));
+        // Ease out of and back into the planted pose along a shallow arc.
+        float advance = .5 - .5 * cos(PI * swing);
+        float lift = .06 * 4. * advance * (1. - advance);
+        vec2 ankle = vec2(.113 + lift, .5 * stance - phase + advance);
+        // The exported legs have separate hip, knee and ankle rings (Y,Z).
+        if (position.y < .3) {
+          transformed.yz += ankle - vec2(.113, side * .247);
+        } else {
+          vec2 hip = vec2(.963 + bob, 0.);
+          vec2 reach = ankle - hip;
+          // Equal 45 cm links: the knee lies forward of the hip-ankle midpoint.
+          float bend = sqrt(max(0., .45 * .45 - .25 * dot(reach, reach)));
+          vec2 knee = .5 * (hip + ankle) + bend * normalize(vec2(reach.y, -reach.x));
+          transformed.yz += knee - vec2(.529, .098 + side * .149);
+        }
+      }
     `);
   };
   return material;
@@ -302,7 +325,8 @@ export function createTraffic(scene, fleet) {
     }
     for(const person of commuters) {
       const z = 5-wrap(person.distance+5-person.speed*time,221);
-      place('Commuter',person.x,.245,z,person.speed>0?0:Math.PI,person.color);
+      // The shoe soles sit 16.5 mm above the model origin.
+      place('Commuter',person.x,.24-.0165,z,person.speed>0?0:Math.PI,person.color);
     }
     effects.update();
     train(15.55,7.446,62-wrap(104-12*time,354),0,4);
