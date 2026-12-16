@@ -9,18 +9,19 @@ function glazing(scene) {
       density: {value:scene.fog.density}
     },
     vertexShader: `
-      varying vec3 p, n, local;
+      varying vec3 p, n, local, localRay;
       void main() {
         local = position;
         n = mat3(instanceMatrix)*normal;
         p = (instanceMatrix*vec4(position,1.)).xyz;
+        localRay = (p-cameraPosition)*mat3(instanceMatrix);
         gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader: `
       uniform samplerCube city;
       uniform vec3 haze;
       uniform float density;
-      varying vec3 p, n, local;
+      varying vec3 p, n, local, localRay;
       void main(){
         vec3 ray = normalize(p-cameraPosition);
         vec3 r = reflect(ray, normalize(n));
@@ -28,16 +29,31 @@ function glazing(scene) {
         r.x += .085*sin(p.z*.16) + .045*local.x;
         r.y -= .08*cos(p.x*.23);
         vec3 env = textureCube(city,r).rgb;
-        vec3 c = vec3(.004,.009,.019) + min(env,vec3(3.5)) * (.146+f*.68);
-        float stripe = abs(abs(r.x)-.87*r.y);
-        c += vec3(.75,.89,1.) * (1.-smoothstep(.0,.016,stripe)) * smoothstep(.12,.44,r.y);
-        if(local.y>1.6 && local.y<2.61 && abs(local.x)>1.27) {
-          float post = mod(local.z + .4*ray.z,1.12);
-          c += vec3(.16,.131,.094) * (1.-smoothstep(.007,.021,abs(post-.5)));
-          c += vec3(.022,.024,.026)*smoothstep(2.25,2.61,local.y);
+        vec3 view = normalize(localRay);
+        vec3 c = vec3(.003,.008,.014) + min(env,vec3(3.5)) * (.21+f*.61);
+        if(local.y>1.55 && local.y<2.72 && abs(local.x)>1.35) {
+          // Recess the seat backs, passengers and grab rails behind the glazing.
+          vec2 cabin = local.zy + view.zy * (.38/max(.38,abs(view.x)));
+          float seat = floor(cabin.x/1.12);
+          float x = mod(cabin.x,1.12)-.56;
+          float variation = fract(sin(seat*54.4+sign(local.x))*478.3);
+          vec2 person = vec2(x+.17*variation-.09,cabin.y-2.04-.13*variation);
+          float head = length(person*vec2(1.12,.85));
+          float shoulders = length(vec2(person.x*.69,max(0.,person.y+.26)));
+          float passenger = step(.4,variation)*(1.-smoothstep(.115,.158,min(head,shoulders)));
+          float back = (1.-smoothstep(.19,.24,abs(x)))*(1.-smoothstep(1.82,1.9,cabin.y));
+          float post = 1.-smoothstep(.009,.03,abs(x-.39));
+          vec3 light = vec3(.19,.122,.063)*(.26+.74*smoothstep(1.74,2.58,cabin.y));
+          light *= 1.-max(.88*passenger,.65*back);
+          c += (light + vec3(.26,.16,.073)*post) * (1.-f);
+        } else if (local.y<1.46 && abs(local.x)<.97 && abs(local.z)<2.) {
+          vec2 cabin = local.xy + view.xy*.44;
+          vec2 seat = vec2(abs(cabin.x)-.44,max(0.,cabin.y-1.09));
+          float transmission = smoothstep(.14,.21,length(seat));
+          c += vec3(.011,.015,.016)*transmission*smoothstep(.63,.98,cabin.y)*(1.-f);
         }
         if(abs(local.z)>5.83 && abs(local.z)<5.87) {
-          vec2 g = local.xy - ray.xy*.35;
+          vec2 g = local.xy + view.xy*.35;
           c += vec3(.023,.019,.016)*smoothstep(1.53,1.82,g.y);
           c += vec3(.031,.033,.044)*(1.-smoothstep(0.,.18,abs(g.y-1.41)));
           c *= 1.-.47*smoothstep(.126,.15,g.x)*(1.-smoothstep(1.82,1.91,g.y));
@@ -56,9 +72,9 @@ function surfaces(scene) {
     return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
   }
   return {
-    Paint: new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:.68,roughness:.168,
-      clearcoat:1,clearcoatRoughness:.083,envMapIntensity:1.71}),
-    Coach: finish(0xe3edff,.4,.245,1.34),
+    Paint: new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:.59,roughness:.213,
+      clearcoat:.92,clearcoatRoughness:.125,envMapIntensity:1.54}),
+    Coach: finish(0xe3edff,.36,.29,1.26),
     Cobalt: finish(0x194c9a,.48,.23),
     Glass: glazing(scene),
     Tire: finish(0x10121d,0,.81),
@@ -71,8 +87,8 @@ function surfaces(scene) {
     Jacket: finish(0xffffff,.07,.8),
     Skin: finish(0xb48f7c,0,.83),
     Plate: finish(0x873b41,.1,.4),
-    LED: lit(0xe0f1ff,5.7),
-    Tail: lit(0xff4141,4.3),
+    LED: lit(0xe0f1ff,7.2),
+    Tail: lit(0xff2614,5.6),
     Amber: lit(0xff8b30,2.73),
     Ruby: lit(0xff1a29,.9),
     Interior: lit(0xffe7bf,1.34)
@@ -131,42 +147,49 @@ function walkingMaterial(base) {
   return material;
 }
 
-function groundEffects(scene, count) {
+function groundEffects(scene, cars, people, noise) {
   const geometry = new THREE.PlaneGeometry(1,1);
   geometry.rotateX(-Math.PI/2);
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
+    uniforms: { noise: {value:noise} },
     vertexShader: `
-      varying vec2 vUv;
+      varying vec2 vUv, road;
       varying vec3 light;
       void main() {
         vUv = uv;
         light = instanceColor;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+        vec4 world = instanceMatrix * vec4(position, 1.);
+        road = world.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * world;
       }`,
     fragmentShader: `
-      varying vec2 vUv;
+      uniform sampler2D noise;
+      varying vec2 vUv, road;
       varying vec3 light;
       void main() {
         vec2 p = abs(vUv*2.-1.);
         if (light.r == 0.) {
-          float dist = pow(p.x,4.) + pow(p.y,4.);
-          gl_FragColor = vec4(.001,.002,.009,.97*(1.-smoothstep(.09,.92,dist)));
+          float dist = mix(dot(p,p),dot(p*p,p*p),light.b);
+          gl_FragColor = vec4(.001,.002,.009,light.g*(1.-smoothstep(.03,.92,dist)));
         } else {
-          float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
-          float spec = exp(-p.x*7.)*.63 + exp(-p.x*p.x*5.)*.15;
-          float falloff = pow(max(1.-p.y,0.),2.8);
-          float streak = exp(-p.x*31.)*.1 * (1.-p.y);
-          gl_FragColor = vec4(light, (spec*falloff + streak)*(.38+1.2*grain));
+          float grain = texture2D(noise,road*vec2(.056,.11)).r;
+          float ripple = texture2D(noise,road*vec2(.005,.014)).r;
+          float spec = exp(-p.x*7.)*.69 + exp(-p.x*p.x*5.)*.12;
+          float falloff = pow(max(1.-p.y,0.),2.5);
+          float streak = exp(-p.x*31.)*.16 * (1.-p.y);
+          float beam = light.b*.086*(1.-smoothstep(.1,1.,p.x))*(1.-p.y);
+          gl_FragColor = vec4(light,(spec*falloff + streak + beam)*(.16+grain+.71*ripple));
         }
       }`
   });
-  const mesh = new THREE.InstancedMesh(geometry,material,count*3);
+  const mesh = new THREE.InstancedMesh(geometry,material,cars*3+people);
   mesh.frustumCulled = false;
   scene.add(mesh);
   const matrix = new THREE.Matrix4();
-  const black = new THREE.Color(0);
-  const white = new THREE.Color(.83,.81,.79), red = new THREE.Color(.98,.095,.047);
+  // A zero red channel marks a contact shadow; green sets opacity and blue its squareness.
+  const vehicleShadow = new THREE.Color(0,.97,1), footShadow = new THREE.Color(0,.62,0);
+  const white = new THREE.Color(.72,.86,1.), red = new THREE.Color(1.,.046,.012);
   let index = 0;
   function put(x,y,z,w,length,color) {
     matrix.makeScale(w,1,length);
@@ -176,12 +199,15 @@ function groundEffects(scene, count) {
   }
   return {
     add(x,z,approach,bus) {
-      put(x,.026,z,bus?4.5:3.57,bus?16.14:7.94,black);
+      put(x,.026,z,bus?4.5:3.57,bus?16.14:7.94,vehicleShadow);
       for (const s of [-1,1]) {
         const front = z+(bus?5.86:2.48);
-        const length = approach ? 5.4 : 15.8;
-        put(x+s*(bus?.975:.686),.039,front+.82,approach?1.61:1.98,length,approach?white:red);
+        const length = approach ? 10.4 : 13.8;
+        put(x+s*(bus?.975:.686),.039,front+.82,approach?2.18:1.84,length,approach?white:red);
       }
+    },
+    pedestrian(x,z) {
+      put(x,.253,z,.68,1.04,footShadow);
     },
     update() {
       mesh.count = index;
@@ -191,7 +217,7 @@ function groundEffects(scene, count) {
   };
 }
 
-const paint = [0xdce7fc,0xe7edff,0xaab7d2,0x546480,0xf1f3ff,0x91a6c9,0x283954,0xd3dded];
+const paint = [0xdce7fc,0x434952,0xaab7c2,0x703339,0xf4efe6,0x325975,0x202733,0xb6a896];
 const lanes = [
   // lateral offset, speed toward camera, initial distances, bus route
   [ 2.84, 10.5,[16,47,67,82,105,137,157,176,197,210]],
@@ -204,14 +230,13 @@ const lanes = [
   [-9.953, 11,[23,49,85,104,136,151,173,202]]
 ];
 
-export function createTraffic(scene, fleet) {
+export function createTraffic(scene, fleet, noise) {
   const materials = surfaces(scene);
   const cars = lanes.flatMap(([x,speed,distances,bus], lane) =>
     distances.map((distance,i)=>({
       x,speed,distance,bus,
       color: new THREE.Color(paint[(i*5+lane)%paint.length])
     })));
-  const effects = groundEffects(scene,cars.length);
   const instances = {};
   function batch(geometry, material, size) {
     const mesh = new THREE.InstancedMesh(geometry,material,size);
@@ -226,6 +251,7 @@ export function createTraffic(scene, fleet) {
       distance: 22*j + 13*Math.sin(j*14+i),
       color: new THREE.Color([0x283341,0x364054,0x8f5146,0x929eb0,0x242631][(j+i)%5])
     })));
+  const effects = groundEffects(scene,cars.length,commuters.length,noise);
   function model(root, size) {
     const parts = [];
     for (const part of root.children) {
@@ -327,6 +353,7 @@ export function createTraffic(scene, fleet) {
       const z = 5-wrap(person.distance+5-person.speed*time,221);
       // The shoe soles sit 16.5 mm above the model origin.
       place('Commuter',person.x,.24-.0165,z,person.speed>0?0:Math.PI,person.color);
+      effects.pedestrian(person.x,z);
     }
     effects.update();
     train(15.55,7.446,62-wrap(104-12*time,354),0,4);

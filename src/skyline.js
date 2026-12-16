@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
-export function sky(scene) {
+export function sky(scene, noise) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(960, 48, 32), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
+    uniforms: { noise: {value:noise} },
     vertexShader: `
       varying vec3 ray;
       void main() {
@@ -11,18 +12,30 @@ export function sky(scene) {
       }`,
     fragmentShader: `
       varying vec3 ray;
+      uniform sampler2D noise;
       void main() {
         vec3 d = normalize(ray);
         float t = clamp(d.y, 0., 1.);
-        float glow = pow(max(dot(d, normalize(vec3(-.3,.12,-1.))), 0.), 8.);
-        vec3 zenith = vec3(.017,.073,.19);
-        vec3 sky = mix(zenith, vec3(.235,.514,.89), exp(-t*t*3.98));
-        sky += (vec3(.55,.327,.095) + glow * vec3(.16,.084,.035)) * exp(-t*t*14.);
+        float glow = pow(max(dot(d,normalize(vec3(-.16,.16,-1.))),0.),12.);
+        vec3 sky = mix(vec3(.012,.041,.119),vec3(.185,.40,.66),exp(-t*3.1));
+        sky += (vec3(.38,.17,.105)+glow*vec3(1.05,.43,.15))*exp(-t*t*9.);
+        // Project layered cirrus onto a high cloud deck, not the screen.
+        vec2 uv = d.xz / (t+.08) * vec2(.006,.013);
+        float cloud = 0.;
+        float weight = .54;
+        for (int i=0; i<5; i++) {
+          cloud += weight * texture2D(noise,uv).r;
+          uv = mat2(1.88,.79,-.79,1.88)*uv;
+          weight *= .51;
+        }
+        float veil = smoothstep(.38,.74,cloud)*smoothstep(.035,.24,t);
+        vec3 rim = vec3(.46,.27,.19)*glow*exp(-t*t*3.);
+        sky = mix(sky,sky*.53 + vec3(.055,.068,.089)+rim,veil);
         sky *= 1. - .91*smoothstep(.0,.106,-d.y);
         gl_FragColor = vec4(sky,1.);
       }`
   }));
-  dome.renderOrder = -10;
+  dome.renderOrder = 10;
   dome.frustumCulled = false;
   scene.add(dome);
 }
@@ -270,13 +283,16 @@ export function curtainWalls(scene, random) {
         vec2 lookup = vec2(.5 + atan(reflection.x,reflection.z)*.16,
                            height*1.35 + .035);
         lookup.x += sin(floor(tile.x*2.) * 71.) * .0009;
+        lookup.y += sin(floor(tile.y)*17. + floor(tile.x*.5)) * .003;
         vec3 reflected = texture2D(city,lookup).rgb;
-        vec3 sky = mix(vec3(.41,.62,.97), vec3(.076,.17,.34), height);
-        vec3 tint = mix(vec3(.006,.014,.045),vec3(.014,.038,.099),style.x);
-        vec3 glass = tint * (.38+facet) + reflected * sky * (.23 + fresnel*.50) * style.y;
+        vec3 sky = mix(vec3(.37,.55,.74), vec3(.076,.17,.34), height);
+        float dusk = pow(max(dot(reflection,normalize(vec3(-.16,.16,-1.))),0.),8.);
+        sky += vec3(.88,.32,.11)*dusk;
+        vec3 tint = mix(vec3(.006,.012,.029),vec3(.012,.032,.055),style.x);
+        vec3 glass = tint * (.38+facet) + reflected * sky * (.23 + fresnel*.61) * style.y;
         glass *= window.b * (1. - .42 * smoothstep(.25,.7,height));
         glass += .003 * vec3(.6,.83,1.);
-        vec3 warm = vec3(2.44,1.71,.97), cool = vec3(1.33,1.61,2.08);
+        vec3 warm = vec3(2.95,1.56,.62), cool = vec3(1.22,1.62,1.98);
         vec3 light = window.r*warm + window.g*cool;
         // Fade to the mipmapped facade once individual rooms become too small.
         vec2 pixel = fwidth(tile);
@@ -296,10 +312,12 @@ export function curtainWalls(scene, random) {
           float mask = shop ? 1. : smoothstep(.43,.56,window.b)*smoothstep(.05,.15,min(uv.y,1.-uv.y));
           light = mix(light,inside*(lamps + vec3(.008,.014,.03))*mask,detail);
         }
-        vec3 c = glass + light * style.z;
+        vec3 c = glass + light * style.z * (1.-.54*fresnel);
         c *= mix(.48,1.,smoothstep(0.,20.,world.y));
         float d = length(world - cameraPosition)*density;
-        gl_FragColor = vec4(mix(c, haze, 1.-exp(-d*d*d*1.35)), 1.);
+        float mist = d*d*(.64+.68*exp(-world.y*.025));
+        vec3 horizon = haze + vec3(.29,.10,.025)*exp(-ray.y*ray.y*9.);
+        gl_FragColor = vec4(mix(c,horizon,1.-exp(-mist)),1.);
       }`
   });
 

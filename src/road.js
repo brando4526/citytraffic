@@ -1,19 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
-function asphalt() {
-  const pixels = new Uint8Array(512*512);
-  for (let i=0; i<pixels.length; i++) pixels[i] = Math.random()*256;
-  const noise = new THREE.DataTexture(pixels,512,512,THREE.RedFormat);
-  noise.minFilter = THREE.LinearMipmapLinearFilter;
-  noise.magFilter = THREE.LinearFilter;
-  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
-  noise.generateMipmaps = true;
-  noise.needsUpdate = true;
-  return noise;
-}
-
-export function createRoad(scene) {
+export function createRoad(scene, noise) {
   const road = new Reflector(new THREE.PlaneGeometry(700,800), {
     textureWidth: 1, textureHeight: 1, multisample: 0,
     shader: {
@@ -47,37 +35,45 @@ export function createRoad(scene) {
           float aggregate = texture2D(noise,p*vec2(.114,.247)).r-.5;
           float grain = texture2D(noise,p*.056).r-.5;
           float grooves = texture2D(noise,p*vec2(.062,.0012)).r-.5;
-          float cracks = texture2D(noise,p*.003).r-.5;
+          float patches = texture2D(noise,p*vec2(.0012,.00054)).r-.5;
+          float ripple = texture2D(noise,p*vec2(.005,.014)).r-.5;
+          float lane = abs(mod(x-1.3,3.02)-1.51);
+          if (x < 0.) lane = min(abs(x+2.2),min(abs(x+5.73),abs(x+9.95)));
+          if (x > 11.) lane = min(abs(x-13.18),abs(x-18.05));
+          float wear = 1.-smoothstep(.08,.35,abs(lane-.85)+.12*grooves);
+          float wet = smoothstep(-.24,.31,patches+.26*ripple+.18*grooves-.19*wear);
+          float roughness = mix(1.,.22,wet);
           vec2 uv = mirrorUv.xy/mirrorUv.w;
-          float scatter = aggregate+.39*grain+.13*grooves;
-          uv += vec2(grain*.013,scatter*.094);
-          vec3 reflection = texture2D(tDiffuse,uv).rgb * .36;
+          float scatter = aggregate+.52*grain+.29*ripple;
+          uv += vec2(grain*.008,scatter*.061)*roughness;
+          vec3 reflection = texture2D(tDiffuse,uv).rgb * .40;
           for (int i=1; i<=4; i++){
-            vec2 delta = vec2(.002,.0041)*float(i);
+            vec2 delta = vec2(.00055,.0051)*float(i)*roughness;
             reflection += (texture2D(tDiffuse,uv+delta).rgb +
-                           texture2D(tDiffuse,uv-delta).rgb)*.08;
+                           texture2D(tDiffuse,uv-delta).rgb)*.075;
           }
-          float fresnel = pow(1.-abs(cameraPosition.y)/d, 3.);
-          float lane = abs(mod(p.x-1.3,3.02)-1.51);
-          float wear = 1.-smoothstep(0.,.25,abs(lane-.85));
-          vec3 c = vec3(.027,.044,.085) * (1.+.47*grain+.23*grooves+.14*cracks-.087*wear);
-          c += min(reflection,vec3(1.7)) * (.064+fresnel*.19) * (1.+grain*.48+wear*.13);
+          float fresnel = pow(max(0.,1.-abs(cameraPosition.y)/d), 3.);
+          vec3 c = vec3(.026,.036,.047) * (1.+.52*grain+.26*grooves-.14*wear-.46*wet);
+          c += min(reflection,vec3(3.5)) * (.075+fresnel*.32+.21*wet) * (1.+grain*.54);
           c *= .65 + .35*smoothstep(.19,.68,abs(x));
           c *= .69 + .31*smoothstep(.49,1.02,abs(x-11.03));
           c *= .76 + .24*smoothstep(.85,1.71,abs(x-15.55));
           float dash = line(mod(p.y+1.,6.)-3.,1.34);
           float paint = (line(x-1.3,.053)+line(x-4.32,.069)+line(x-7.35,.069)+line(x+3.992,.062))*dash;
-          vec2 lamp = vec2(min(abs(x+10.96),abs(x-9.6)),mod(p.y+26.,22.)-11.);
-          c += vec3(.031,.035,.039) * exp(-dot(lamp,lamp)*.082);
+          float lampX = min(abs(x+10.96),min(abs(x-9.6),abs(x-18.56)));
+          vec2 lamp = vec2(lampX,mod(p.y+26.,22.)-11.);
+          c += vec3(.092,.051,.022) * exp(-dot(lamp,lamp)*.077) * (1.+grain);
           paint += line(x-.409,.042)+line(x+.413,.042)+line(x-10.343,.045);
           paint += line(x-11.753,.037)+line(x-14.588,.04)+line(x-16.49,.04);
           paint += line(x+7.43,.046)+line(x+11.73,.043)+line(x-19.21,.049);
-          c += paint * vec3(.208,.255,.335) * (.87+grain*.32);
+          float pigment = clamp(.76+grain*.72+grooves*.34-.26*wet,0.,1.);
+          c += paint * vec3(.235,.261,.28) * pigment;
+          c *= .56 + .44*smoothstep(1.55,3.9,abs(x-15.55));
           gl_FragColor = vec4(mix(c,fogColor,smoothstep(120.,435.,d)),1.);
         }`
     }
   });
-  road.material.uniforms.noise.value = asphalt();
+  road.material.uniforms.noise.value = noise;
   road.rotation.x = -Math.PI/2;
   road.position.z = -285;
   scene.add(road);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { curtainWalls, sky } from './skyline.js';
 
-function structures(scene) {
+function structures(scene, noise) {
   const batches = [[], []];
   const helper = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
@@ -24,8 +24,28 @@ function structures(scene) {
   }
   function finish() {
     const unit = new THREE.BoxGeometry();
+    const concrete = new THREE.MeshLambertMaterial();
+    concrete.onBeforeCompile = shader => {
+      shader.uniforms.surfaceNoise = {value:noise};
+      shader.fragmentShader = 'uniform sampler2D surfaceNoise;\n' + shader.fragmentShader.replace(
+        '#include <opaque_fragment>', `
+          vec3 world = cameraPosition - vViewPosition * mat3(viewMatrix);
+          vec2 uv = world.xz + world.y*vec2(.37,.81);
+          float grit = texture2D(surfaceNoise,uv*.065).r-.5;
+          float stain = texture2D(surfaceNoise,world.xz*.012+world.y*.0006).r-.5;
+          float wash = texture2D(surfaceNoise,uv*.0014).r-.5;
+          outgoingLight *= 1. + .32*grit + .21*stain + .24*wash;
+          // Street level sits in the shadow of the towers and rail deck.
+          outgoingLight *= .64 + .36*smoothstep(2.,32.,world.y);
+          float shade = (1.-smoothstep(1.6,4.,abs(world.x-15.55))) * (1.-smoothstep(5.,7.,world.y));
+          outgoingLight *= 1.-.5*shade;
+          float frontage = min(abs(world.x+20.3),abs(world.x-29.3));
+          outgoingLight += vec3(.127,.067,.028)*exp(-frontage*.76)*(1.-smoothstep(1.,4.,world.y));
+          #include <opaque_fragment>
+        `);
+    };
     batches.forEach((data, i) => {
-      const material = i ? new THREE.MeshBasicMaterial() : new THREE.MeshLambertMaterial();
+      const material = i ? new THREE.MeshBasicMaterial() : concrete;
       const mesh = new THREE.InstancedMesh(unit, material, data.length);
       data.forEach(([matrix,color], j) => {
         mesh.setMatrixAt(j,matrix);
@@ -201,18 +221,25 @@ function district(scene, random, {box,beam}) {
 
 function viaducts({box,beam}) {
   function span(x,y,z,length,across) {
-    function girder(offset,dy,w,h,c,intensity) {
-      if (across) box(x,y+dy,z+offset,length,h,w,c,intensity);
-      else box(x+offset,y+dy,z,w,h,length,c,intensity);
+    function girder(offset,dy,w,h,c,intensity,at=0,extent=length) {
+      if (across) box(x+at,y+dy,z+offset,extent,h,w,c,intensity);
+      else box(x+offset,y+dy,z+at,w,h,extent,c,intensity);
     }
     girder(0,-.67,3.75,.87,steel);
     girder(0,-.36,4.75,.61,silver);
     girder(0,-.015,4.57,.084,slate);
     for(const s of [-1,1]) {
       girder(s*2.377,-.34,.06,.058,ice,2.21);
+      girder(s*2.36,-.48,.056,.062,slate);
+      girder(s*1.894,-.86,.106,.13,slate);
       girder(s*1.04,.068,.22,.17,silver);
       girder(s*1.89,.015,.09,.09,steel);
       girder(s*2.24,.062,.23,.24,steel);
+      girder(s*2.24,.194,.18,.03,silver);
+      for(let t=-length/2+3;t<length/2;t+=5.66) {
+        girder(s*2.36,-.245,.12,.58,slate,0,t,.12);
+        girder(s*1.88,-.79,.2,.58,steel,0,t,.2);
+      }
     }
   }
   span(15.55,7.39,-138,306,false);
@@ -235,12 +262,12 @@ function foliageMap(random) {
   const ctx = document.createElement('canvas').getContext('2d');
   ctx.canvas.width = ctx.canvas.height = 256;
   for(let i=0;i<4400;i++) {
-    const a = random()*Math.PI*2, r = random()**.7*119;
+    const a = random()*Math.PI*2, r = random()**.66*(101+14*Math.sin(7*a)+11*Math.cos(13*a));
     const x = 128+Math.cos(a)*r, y = 128+Math.sin(a)*r;
-    const c = 28+random()*121+(256-y)*.34;
-    ctx.fillStyle = `rgb(${c*.69},${c},${c*.76})`;
+    const c = 19+random()*132+(256-y)*.43;
+    ctx.fillStyle = `rgb(${c*.74},${c},${c*.46})`;
     ctx.beginPath();
-    ctx.ellipse(x,y,2.8,1+random()*5,random()*Math.PI,0,Math.PI*2);
+    ctx.ellipse(x,y,2.1,1+random()*4,random()*Math.PI,0,Math.PI*2);
     ctx.fill();
   }
   const map = new THREE.CanvasTexture(ctx.canvas);
@@ -262,9 +289,11 @@ function avenues(scene, random, {box,beam}) {
     for(let z=-24;z>-230;z-=36) {
       const curb = x-Math.sign(x)*3.9;
       box(curb,3.12,z,2.52,.284,7.87,silver);
+      box(curb,3.269,z,2.34,.025,7.68,steel);
+      for(let j=-3;j<=3;j++) box(curb,3.29,z+j,2.38,.033,.048,silver);
       box(curb,2.956,z,2.211,.051,7.62,pearl,2.21);
       box(curb,.554,z,.577,.176,4.25,steel);
-      pools.push([curb,z,4,11,0xffcc8b,.46]);
+      pools.push([curb,z,4,11,0xffb56f,.42]);
       for(const s of [-1,1]) {
         box(curb,1.58,z+3.122*s,.135,2.756,.134,steel);
         box(curb,.358,z+1.924*s,.423,.331,.24,steel);
@@ -294,7 +323,7 @@ function avenues(scene, random, {box,beam}) {
     foliage.push([0,.348,-i*.24,.301+random()*.07]);
   }
   const bushes = new THREE.InstancedMesh(new THREE.PlaneGeometry(2,2),
-    new THREE.MeshLambertMaterial({map:foliageMap(random),side:THREE.DoubleSide,alphaTest:.35}),foliage.length);
+    new THREE.MeshLambertMaterial({map:foliageMap(random),side:THREE.DoubleSide,alphaTest:.27,alphaToCoverage:true}),foliage.length);
   const obj = new THREE.Object3D();
   foliage.forEach(([x,y,z,r],i)=>{
     obj.position.set(x,y,z);
@@ -302,7 +331,7 @@ function avenues(scene, random, {box,beam}) {
     obj.scale.set(r,1.08*r,r);
     obj.updateMatrix();
     bushes.setMatrixAt(i,obj.matrix);
-    bushes.setColorAt(i,new THREE.Color().setScalar(.19+random()*.39));
+    bushes.setColorAt(i,new THREE.Color().setScalar(.28+random()*.55));
   });
   scene.add(bushes);
 
@@ -312,9 +341,9 @@ function avenues(scene, random, {box,beam}) {
       box(x,2.93,z,.082,5.86,.082,steel);
       beam([x,5.81,z],[x+s*.88,6.22,z],.11,steel);
       box(x+s*1.43,6.22,z,1.18,.11,.24,steel);
-      box(x+s*1.43,6.15,z,1.17,.057,.22,pearl,4);
+      box(x+s*1.43,6.15,z,1.17,.057,.22,0xffc180,6.2);
       box(x,.53,z,.189,1.06,.187,steel);
-      if(x!==11.03) pools.push([x-s,z,8,10,0xffe9c1,.13]);
+      if(x!==11.03) pools.push([x-s,z,8,10,0xffbc73,.2]);
     }
   }
   const ground = new THREE.PlaneGeometry(1,1);
@@ -358,14 +387,14 @@ function avenues(scene, random, {box,beam}) {
   }
 }
 
-export function buildCity(scene) {
+export function buildCity(scene, noise) {
   let seed = 92012;
   function random() {
     seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
     return seed/4294967296;
   }
-  sky(scene);
-  const parts = structures(scene);
+  sky(scene,noise);
+  const parts = structures(scene,noise);
   district(scene,random,parts);
   viaducts(parts);
   avenues(scene,random,parts);

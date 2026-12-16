@@ -9,6 +9,18 @@ import { createTraffic, vehicleLayer } from './traffic.js';
 const canvas = document.querySelector('canvas');
 const status = document.querySelector('#status');
 
+function surfaceNoise() {
+  const pixels = new Uint8Array(512*512);
+  for (let i=0; i<pixels.length; i++) pixels[i] = Math.random()*256;
+  const noise = new THREE.DataTexture(pixels,512,512,THREE.RedFormat);
+  noise.minFilter = THREE.LinearMipmapLinearFilter;
+  noise.magFilter = THREE.LinearFilter;
+  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
+  noise.generateMipmaps = true;
+  noise.needsUpdate = true;
+  return noise;
+}
+
 function vehicleMotion(depth) {
   return new THREE.ShaderMaterial({
     uniforms: { depth: { value: depth }, shutter: { value: new THREE.Vector2() } },
@@ -46,7 +58,7 @@ function createFilm(renderer, scene, camera) {
     type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter
   });
   const velocity = vehicleMotion(frame.depthTexture);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .21, .18, .92);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .26, .32, .84);
   const finish = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
       image: { value: frame.texture }, depth: { value: frame.depthTexture },
@@ -114,15 +126,18 @@ function createFilm(renderer, scene, camera) {
         vec3 normal = normalize(cross(dFdx(p),dFdy(p)));
         vec3 c = motionBlur(-p.z);
         c *= occlusion(p,normal,grain);
+        // Cool skylight in the shadows, warmer practical lights above middle grey.
+        float luma = dot(c,vec3(.2126,.7152,.0722));
+        c = mix(vec3(luma),c,.92);
+        c *= mix(vec3(.84,1.04,1.02),vec3(1.14,1.03,.92),smoothstep(.045,.55,luma));
         vec2 xy = vUv - .5;
-        c = pow(max(c,0.),vec3(1.18,1.15,1.115)) * vec3(1.02,1.055,1.09);
-        c *= 1.04 - .56 * dot(xy, xy);
-        // A soft shoulder keeps the colors in overexposed lamps.
-        vec3 excess = max(c - .68, 0.);
-        c = min(c, .68) + .32 * excess / (.32 + excess);
+        c *= .96 - .72 * dot(xy,xy);
+        // Filmic toe and shoulder in linear light, before display encoding.
+        c = c * (2.4*c+.071) / (c * (2.4*c+.72)+.24);
+        c += vec3(.001,.0018,.003);
         gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
-        gl_FragColor.rgb += (grain - .5) * .019;
+        gl_FragColor.rgb += (grain - .5) * .015;
       }`
   }));
   return {
@@ -166,14 +181,15 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(70, 1, .4, 1250);
   camera.position.set(0, 10, 0);
   camera.rotation.order = 'YXZ';
-  scene.fog = new THREE.FogExp2(0x94b6e5, .00155);
-  scene.add(new THREE.HemisphereLight(0xc6dcff, 0x424d73, 1.13));
-  const sun = new THREE.DirectionalLight(0xfff3ef, 1.84);
-  sun.position.set(-6, 7, -4);
+  scene.fog = new THREE.FogExp2(0xa3bacd, .00205);
+  scene.add(new THREE.HemisphereLight(0xb6d8ff, 0x504655, 1.05));
+  const sun = new THREE.DirectionalLight(0xffdbb9, 1.65);
+  sun.position.set(-3, 5, -8);
   scene.add(sun);
 
   const fleet = await new GLTFLoader().loadAsync('./fleet.glb');
-  buildCity(scene);
+  const noise = surfaceNoise();
+  buildCity(scene, noise);
 
   // Bake the actual skyline once for the polished paint, glass and metal.
   const environment = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
@@ -181,8 +197,8 @@ async function start() {
   probe.position.set(3, 3, -32);
   probe.update(renderer, scene);
   scene.environment = environment.texture;
-  const road = createRoad(scene);
-  const updateTraffic = createTraffic(scene, fleet.scene);
+  const road = createRoad(scene, noise);
+  const updateTraffic = createTraffic(scene, fleet.scene, noise);
   const film = createFilm(renderer, scene, camera);
   let dirty = true;
   function resize() {
