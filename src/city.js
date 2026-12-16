@@ -41,7 +41,7 @@ const silver = 0x949fb7, steel = 0x455472, slate = 0x293956;
 const ice = 0xd0eaff, pearl = 0xfff1d9, red = 0xff2946;
 
 function district(scene, random, {box,beam}) {
-  const { tower, finish } = curtainWalls(scene,random);
+  const { tower, storefront, finish } = curtainWalls(scene,random);
   function framed(x,z,w,d,h,options={}) {
     const shape = tower(x,z,w,d,h,options);
     const { bottoms, tops } = shape;
@@ -137,7 +137,7 @@ function district(scene, random, {box,beam}) {
       box(x,4.04,z,18,.105,22.8,pearl,2.2);
       for(let j=-9; j<=9; j+=4.5) {
         box(x-s*8.66,2.1,z+j,.38,4.2,.36,silver);
-        box(x-s*8.64,1.66,z+j+1.6,.17,2.81,2.77,random()<.5?0xffcb92:0xc9dcff,.13+random()*.47);
+        storefront(x-s*8.725,z+j+1.6,s,random()<.5,.13+random()*.47);
         for(let k=0;k<4;k++) {
           box(x-s*8.78,1.79,z+j+.39+k*.82,.09,3.34,.056,slate);
         }

@@ -38,21 +38,26 @@ function canvasTexture(ctx) {
 function offices(random) {
   const ctx = document.createElement('canvas').getContext('2d');
   ctx.canvas.width = ctx.canvas.height = 2048;
+  const layout = new Uint8Array(64*64*4);
   function shade(light, warmth, reflection) {
     ctx.fillStyle = `rgb(${light * warmth},${light * (1 - warmth)},${reflection})`;
   }
   for (let row = 0; row < 64; row++) {
     const floor = random();
     const y = row * 32;
-    let light, warmth, panes = 0;
+    let light, warmth, first, end = 0;
     for (let col = 0; col < 64; col++) {
       const x = col * 32;
-      if (--panes <= 0) {
-        panes = 1 + Math.floor(random() * 5);
+      if (col >= end) {
+        first = col;
+        end = Math.min(64,col+1+Math.floor(random()*5));
         warmth = random() ** 1.2;
         light = random() < (floor < .32 ? .79 : .23) ? 21 + 147*random() : 0;
         if (floor > .94) light = 0;
       }
+      // All panes in a suite look into the same room. Canvas textures flip Y on upload.
+      layout.set([col-first, end-first, light*warmth, light*(1-warmth)],
+        ((63-row)*64+col)*4);
       const reflect = 170 + random() * 69;
       const l = light * (.29 + .91 * random());
       shade(0, 0, reflect * .45);
@@ -67,7 +72,7 @@ function offices(random) {
         shade(l * 3.7, warmth, reflect);
         ctx.fillRect(x+3, y+8, 6+random()*21, 3);
         for (let i=0; i<6; i++) {
-          shade(l * random() * .35, warmth, reflect * .65);
+          shade(l * random() * .35, warmth, reflect);
           ctx.fillRect(x+random()*24, y+26, 2+random()*6, -random()*12);
         }
         if (random() < .34) {
@@ -84,7 +89,80 @@ function offices(random) {
       ctx.fillRect(x,y,32,1);
     }
   }
-  return canvasTexture(ctx);
+  const rooms = new THREE.DataTexture(layout,64,64);
+  rooms.wrapS = rooms.wrapT = THREE.RepeatWrapping;
+  rooms.needsUpdate = true;
+  return { atlas:canvasTexture(ctx), rooms };
+}
+
+// Each row holds a back wall, side wall, ceiling and transparent furniture layer.
+function interiors() {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.canvas.width = ctx.canvas.height = 1024;
+  function rect(color,x,y,w,h) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x,y,w,h);
+  }
+  for (let row=0; row<4; row++) {
+    ctx.setTransform(1,0,0,1,0,row*256);
+    const wall = ctx.createLinearGradient(0,0,0,256);
+    wall.addColorStop(0,'#605955');
+    wall.addColorStop(.23,'#c4c2be');
+    wall.addColorStop(.75,'#706d68');
+    wall.addColorStop(1,'#24232a');
+    rect(wall,0,0,512,256);
+    rect('#272831',0,235,512,21);
+    const door = row%2 ? 24 : 173;
+    rect('#37353a',door,44,59,202);
+    rect('#625552',door+4,49,51,195);
+    rect('#242832',door+12,65,34,92);
+    rect('#ded7bd',door+6,163,9,4);
+    const art = row%2 ? 119 : 38;
+    rect('#3d393b',art,68,97,74);
+    rect(['#405d70','#985943','#436460','#674d47'][row],art+5,73,87,64);
+    rect('#c7b9a2',art+12,86,39,31);
+    rect('#444147',278,54,116,186);
+    for (let j=0; j<4; j++) {
+      for (let i=0; i<10; i++) {
+        const h = 18+(i*13+j*7+row*5)%17;
+        rect(['#7f6660','#b5ac92','#5a6975'][(i+j+row)%3],285+i*10,96+j*44-h,8,h);
+      }
+      rect('#272731',278,96+j*44,116,5);
+    }
+    rect('#5a5554',416,74,74,63);
+    rect('#b7b6ab',420,78,66,55);
+    rect('#989797',512,0,256,256);
+    for (let i=1; i<4; i++) {
+      rect('#585862',512+i*64,0,2,256);
+      rect('#585862',512,i*64,256,2);
+    }
+    for (const y of row%2 ? [44,158] : [94]) {
+      rect('#626167',542,y-4,196,32);
+      rect('#ffffff',546,y,188,24);
+    }
+    const desk = 768+[21,78,39,57][row];
+    rect('#141722',desk,176,154,12);
+    for (const dx of [7,139]) rect('#171a21',desk+dx,188,8,68);
+    if (row!==2) {
+      rect('#151924',desk+38,154,7,22);
+      rect('#10141c',desk+12,118,58,43);
+      rect('#34495c',desk+15,121,52,36);
+      rect('#1c2029',desk+92,151,47,64);
+      rect('#151822',desk+112,215,7,41);
+    }
+    const pot = row===1 ? 805 : 990;
+    rect('#373031',pot-15,208,30,48);
+    for (let i=-2; i<=2; i++) {
+      ctx.fillStyle = '#263933';
+      ctx.beginPath();
+      ctx.ellipse(pot+i*7,176+Math.abs(i)*8,8,42,i*.31,0,2*Math.PI);
+      ctx.fill();
+    }
+  }
+  const map = new THREE.CanvasTexture(ctx.canvas);
+  map.flipY = false;
+  map.premultiplyAlpha = true;
+  return map;
 }
 
 function skylineReflection(random, atlas) {
@@ -110,36 +188,81 @@ function skylineReflection(random, atlas) {
 }
 
 export function curtainWalls(scene, random) {
-  const vertices = [], coords = [], normals = [], variations = [];
-  const atlas = offices(random);
+  const vertices = [], coords = [], normals = [], variations = [], bays = [];
+  const { atlas, rooms } = offices(random);
   const material = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     uniforms: {
       offices: { value: atlas },
+      rooms: { value: rooms },
+      interiors: { value: interiors() },
       city: { value: skylineReflection(random, atlas) },
       haze: { value: scene.fog.color },
       density: { value: scene.fog.density }
     },
     vertexShader: `
       attribute vec3 variation;
+      attribute vec4 bay;
+      varying vec4 pane;
       varying vec3 style, world, n;
       varying vec2 tile;
       void main(){
         world = position;
         n = normal;
         style = variation;
+        pane = bay;
         tile = uv;
         gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
       varying vec3 world, n, style;
+      varying vec4 pane;
       varying vec2 tile;
       uniform vec3 haze;
       uniform float density;
-      uniform sampler2D offices, city;
+      uniform sampler2D offices, city, rooms, interiors;
+      vec4 surface(float face, float row, vec2 uv, float lod) {
+        vec2 inset = clamp(vec2(uv.x,1.-uv.y),.035,.965);
+        return textureLod(interiors,(vec2(face,row)+inset)*.25,lod);
+      }
+      vec3 interior(vec2 uv, vec2 size, vec3 ray, float row, float lod) {
+        // Intersect the camera ray with a unit box in facade-local coordinates.
+        vec3 dir = vec3(dot(ray,vec3(n.z,0.,-n.x)),ray.y,abs(dot(ray,n)));
+        dir /= vec3(size,3.2 + row*.45);
+        vec2 edge = mix(uv,1.-uv,step(vec2(0.),dir.xy)) / max(abs(dir.xy),vec2(.00001));
+        float back = 1./max(dir.z,.00001);
+        float t = min(back,min(edge.x,edge.y));
+        vec3 p = vec3(uv,0.) + t*dir;
+        // Repeat workstations rather than stretching one desk across a wide suite.
+        float stations = max(1.,round(size.x/3.));
+        float column = fract(p.x*stations);
+        vec3 c;
+        if (t == back) {
+          c = surface(0.,mod(row+floor(p.x*stations),4.),vec2(column,p.y),lod).rgb;
+        } else if (t == edge.x) {
+          c = surface(1.,row,p.zy,lod).rgb * .68;
+        } else if (dir.y > 0.) {
+          c = surface(2.,row,vec2(column,p.z),lod).rgb;
+          c *= 1. + 2.4*smoothstep(.67,.96,c.r);
+        } else {
+          c = vec3(.23,.21,.20) * (1.-.65*p.z);
+        }
+        c *= .65 + .35*smoothstep(0.,.14,p.z);
+        // Test the furniture plane only when it is in front of the first wall.
+        float desk = back * .24;
+        if (desk < t) {
+          vec2 at = uv + desk*dir.xy;
+          float x = at.x*stations;
+          vec4 furniture = surface(3.,mod(row+floor(x),4.),vec2(fract(x),at.y),lod);
+          c = furniture.rgb + c*(1.-furniture.a);
+        }
+        return c;
+      }
       void main(){
         vec3 ray = normalize(world-cameraPosition);
         vec3 window = texture2D(offices,tile/64.).rgb;
+        bool shop = pane.z + pane.w > 0.;
+        if (shop) window = vec3(pane.zw,.68);
         vec3 reflection = reflect(ray,n);
         float fresnel = pow(1. - abs(dot(ray,n)), 3.);
         float facet = dot(n, vec3(-.55, .72, -.42)) * .5 + .5;
@@ -153,7 +276,26 @@ export function curtainWalls(scene, random) {
         vec3 glass = tint * (.38+facet) + reflected * sky * (.23 + fresnel*.50) * style.y;
         glass *= window.b * (1. - .42 * smoothstep(.25,.7,height));
         glass += .003 * vec3(.6,.83,1.);
-        vec3 light = window.r*vec3(2.44,1.71,.97) + window.g*vec3(1.33,1.61,2.08);
+        vec3 warm = vec3(2.44,1.71,.97), cool = vec3(1.33,1.61,2.08);
+        vec3 light = window.r*warm + window.g*cool;
+        // Fade to the mipmapped facade once individual rooms become too small.
+        vec2 pixel = fwidth(tile);
+        float footprint = max(pixel.x,pixel.y);
+        float detail = 1.-smoothstep(.08,.22,footprint);
+        if (detail > 0.) {
+          vec4 room = texture2D(rooms,tile/64.);
+          vec2 group = shop ? vec2(0.,1.) : round(room.xy*255.);
+          vec2 uv = fract(tile);
+          uv.x = (uv.x+group.x)/group.y;
+          vec2 size = pane.xy*vec2(group.y,1.);
+          vec2 id = floor(tile)-vec2(group.x,0.);
+          float row = floor(4.*fract(dot(id,vec2(.37,.73))+style.x));
+          float lod = log2(clamp(256.*footprint,1.,16.));
+          vec3 inside = interior(uv,size,ray,row,lod);
+          vec3 lamps = shop ? light : room.z*warm + room.w*cool;
+          float mask = shop ? 1. : smoothstep(.43,.56,window.b)*smoothstep(.05,.15,min(uv.y,1.-uv.y));
+          light = mix(light,inside*(lamps + vec3(.008,.014,.03))*mask,detail);
+        }
         vec3 c = glass + light * style.z;
         c *= mix(.48,1.,smoothstep(0.,20.,world.y));
         float d = length(world - cameraPosition)*density;
@@ -179,15 +321,26 @@ export function curtainWalls(scene, random) {
       const k = (j+1)%4;
       const side = new THREE.Vector3().fromArray(bottoms[k]).sub(new THREE.Vector3().fromArray(bottoms[j]));
       const columns = Math.max(1,Math.round(side.length()/1.7));
+      const widthPerPane = side.length()/columns;
       const normal = side.cross(new THREE.Vector3(0,1,0)).normalize();
       for (const p of [bottoms[j], bottoms[k], tops[k], bottoms[j], tops[k], tops[j]]) {
         vertices.push(...p);
         normals.push(...normal);
         coords.push(u + ((p===bottoms[k] || p===tops[k]) ? columns : 0), v+(p[1]-base)/(floor*.86));
         variations.push(...style);
+        bays.push(widthPerPane,floor*.86,0,0);
       }
     }
     return { bottoms, tops, point };
+  }
+  function storefront(x,z,side,warm,brightness) {
+    for (const [u,v] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) {
+      vertices.push(x, .255+v*2.81, z+side*(u-.5)*2.77);
+      normals.push(-side,0,0);
+      coords.push(u,v);
+      variations.push(brightness,.7,1.8);
+      bays.push(2.77,2.81,warm?brightness:0,warm?0:brightness);
+    }
   }
   function finish() {
     const geo = new THREE.BufferGeometry();
@@ -195,7 +348,8 @@ export function curtainWalls(scene, random) {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals,3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(coords,2));
     geo.setAttribute('variation', new THREE.Float32BufferAttribute(variations,3));
+    geo.setAttribute('bay', new THREE.Float32BufferAttribute(bays,4));
     scene.add(new THREE.Mesh(geo, material));
   }
-  return { tower, finish };
+  return { tower, storefront, finish };
 }
