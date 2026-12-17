@@ -215,6 +215,9 @@ function groundEffects(scene, cars, people, noise) {
           float dist = mix(dot(p,p),dot(p*p,p*p),light.b);
           gl_FragColor = vec4(.001,.002,.009,light.g*(1.-smoothstep(.03,.92,dist)));
         } else {
+          // Peak just beyond the bumper, then fade to zero at the far edge.
+          float along = clamp(1.-vUv.y,0.,1.);
+          p.y = abs(along-.14)/.86;
           float grain = texture2D(noise,road*vec2(.056,.11)).r;
           float ripple = texture2D(noise,road*vec2(.005,.014)).r;
           float grit = texture2D(noise,road*vec2(.033,.29)).r;
@@ -224,7 +227,8 @@ function groundEffects(scene, cars, people, noise) {
           float streak = exp(-width*25.)*.27*(1.-p.y);
           float beam = light.b*.116*(1.-smoothstep(.1,1.,p.x))*(1.-p.y);
           float scatter = (.24+grain+.54*ripple)*(.44+1.08*grit);
-          gl_FragColor = vec4(light,min(1.,(spec*falloff + streak + beam)*scatter));
+          float intensity = (spec*falloff + streak + beam)*scatter;
+          gl_FragColor = vec4(light,smoothstep(0.,.07,along)*min(1.,intensity));
         }
       }`
   });
@@ -248,12 +252,15 @@ function groundEffects(scene, cars, people, noise) {
       const bus = car.name==='Express';
       put(x,.026,z,bus?4.5:3.57,half*2+3,vehicleShadow);
       red.setRGB(1,.043,.012).multiplyScalar(.66+brake*1.46);
+      // Both headlights and taillights reflect toward +Z, never across the loop seam.
+      const next = dir>0 ? car.leader : car.follower;
+      const gap = car.distance>next.distance ? car.distance-next.distance-half-next.half : Infinity;
+      const length = Math.min(gap,dir>0 ? 6.55 : 6.7+brake*2.25);
       for (const s of [-1,1]) {
         for (const pivot of pivots) {
           put(x+s*(bus?1.23:.905),.032,z+dir*pivot.z,.68,1.19,vehicleShadow);
         }
-        const length = dir>0 ? 11.2 : 11.5+brake*4.5;
-        put(x+s*(bus?.975:.69),.039,z+half+.95,dir>0?2.18:1.84,length,dir>0?white:red);
+        put(x+s*(bus?.975:.69),.039,z+half+length/2,dir>0?2.18:1.84,length,dir>0?white:red);
       }
     },
     pedestrian(x,z) {

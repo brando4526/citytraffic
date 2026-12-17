@@ -86,6 +86,7 @@ export function createFlow() {
     });
     group.forEach((car,i)=>{
       car.leader = group[(i-dir+group.length)%group.length];
+      car.leader.follower = car;
       const space = MathUtils.euclideanModulo((car.distance-car.leader.distance)*dir,loop);
       car.speed = Math.min(car.cruise,(space-car.half-car.leader.half-car.buffer)/car.headway);
       if (bus && dir<0) {
