@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { curtainWalls, sky } from './skyline.js';
+import { crossings, curbStops, signal } from './flow.js';
 
 function structures(scene, noise) {
   const batches = [[], []];
@@ -269,18 +270,118 @@ function viaducts({box,beam}) {
 function foliageMap(random) {
   const ctx = document.createElement('canvas').getContext('2d');
   ctx.canvas.width = ctx.canvas.height = 256;
-  for(let i=0;i<4400;i++) {
-    const a = random()*Math.PI*2, r = random()**.66*(101+14*Math.sin(7*a)+11*Math.cos(13*a));
-    const x = 128+Math.cos(a)*r, y = 128+Math.sin(a)*r;
-    const c = 19+random()*132+(256-y)*.43;
-    ctx.fillStyle = `rgb(${c*.74},${c},${c*.46})`;
-    ctx.beginPath();
-    ctx.ellipse(x,y,2.1,1+random()*4,random()*Math.PI,0,Math.PI*2);
-    ctx.fill();
+  // Paint the inner leaves first, with sunlit tips and gaps between sprays.
+  for(let i=0;i<32;i++) {
+    const angle = i*2.4+random()*.6, radius = Math.sqrt(i/32)*(66+random()*29);
+    const x = 128+Math.cos(angle)*radius, y = 128+Math.sin(angle)*radius;
+    const shade = 38+random()*59+(190-y)*.24+radius*.37;
+    for(let j=0;j<85;j++) {
+      const a = random()*Math.PI*2, r = Math.sqrt(random())*28;
+      const dy = Math.sin(a)*r;
+      const c = shade+random()*67-dy*1.6;
+      ctx.fillStyle = `rgb(${c*.76},${c},${c*.54})`;
+      ctx.beginPath();
+      ctx.ellipse(x+Math.cos(a)*r,y+dy,3+random()*3,2.2,a+random()-.5,0,Math.PI*2);
+      ctx.fill();
+    }
   }
   const map = new THREE.CanvasTexture(ctx.canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   return map;
+}
+
+function plantings(scene, random, box, pools) {
+  const wood = [], foliage = [];
+  const obj = new THREE.Object3D(), up = new THREE.Vector3(0,1,0);
+  function branch(a,b,r) {
+    obj.position.lerpVectors(a,b,.5);
+    obj.scale.set(r,a.distanceTo(b),r);
+    obj.quaternion.setFromUnitVectors(up,b.clone().sub(a).normalize());
+    obj.updateMatrix();
+    wood.push(obj.matrix.clone());
+  }
+  function spray(tip,r,tint,light) {
+    obj.position.copy(tip);
+    // Bias the curved sprays toward the boulevard viewpoint so they don't read edge-on.
+    const facing = Math.atan2(-tip.x,-tip.z);
+    obj.rotation.set(-.22-random()*.91,facing+(random()-.5)*1.94,random()*1.6-.8,'YXZ');
+    obj.scale.set(r,r*(.73+random()*.46),r);
+    obj.updateMatrix();
+    foliage.push([obj.matrix.clone(),tint.clone().multiplyScalar(light)]);
+  }
+  for(const [x,gap] of [[-13.45,8],[21.15,9],[11.03,13]]) {
+    const small = x===11.03;
+    for(let z=-8; z>-230; z-=gap) {
+      if (!small && Math.abs(z+24-36*Math.round((z+24)/36))<6) continue;
+      const h = small ? .74+random()*.44 : 4.05+random()*1.87;
+      const spread = small ? .345 : 1.18+random()*.78;
+      const tint = new THREE.Color(.77+random()*.52,.8+random()*.22,.74+random()*.61);
+      box(x,.41,z,small?.88:1.84,.47,2.1,steel);
+      box(x,.652,z,small?.73:1.61,.02,1.87,0x362e2a);
+      if(!small) pools.push([x,z,spread*4.5,spread*4.5,0x000413,.87]);
+
+      const root = new THREE.Vector3(x,.65,z);
+      const fork = new THREE.Vector3(x+(random()-.5)*h*.061,.65+h*.306,z+(random()-.5)*h*.06);
+      const crown = new THREE.Vector3(x+(random()-.5)*spread*.54,.65+h*.85,z+(random()-.5)*spread*.54);
+      branch(root,fork,h*.034);
+      branch(fork,crown,h*.024);
+      const phase = random()*Math.PI*2;
+      for(let j=0;j<10;j++) {
+        const t = j/10, a = phase+j*2.4+random()*.32;
+        const start = fork.clone().lerp(crown,t*.86);
+        const reach = spread*(.76+random()*.36)*(1-.62*t*t);
+        const elbow = start.clone().add(new THREE.Vector3(.54*reach*Math.cos(a),h*.108,.54*reach*Math.sin(a)));
+        branch(start,elbow,h*(.016-.008*t));
+        spray(elbow,spread*.53,tint,.26+.27*t);
+        for(const s of [-1,1]) {
+          const dir = a+s*(.38+random()*.72);
+          const tip = elbow.clone().add(new THREE.Vector3(.62*reach*Math.cos(dir),
+            h*(.07+random()*.125),.62*reach*Math.sin(dir)));
+          branch(elbow,tip,h*.008);
+          const r = spread*(.34+random()*.21);
+          spray(tip,r,tint,.36+.28*t);
+          for(let k=0;k<3;k++) {
+            const angle = dir+k*2.094;
+            const bud = tip.clone().add(new THREE.Vector3(.58*r*Math.cos(angle),
+              (random()-.33)*r,.58*r*Math.sin(angle)));
+            spray(bud,r*.78,tint,.44+.32*t+random()*.27);
+          }
+        }
+      }
+    }
+  }
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.59,1,1,7,1,true),
+    new THREE.MeshLambertMaterial({color:0x544239}),wood.length);
+  wood.forEach((matrix,i)=>trunks.setMatrixAt(i,matrix));
+  scene.add(trunks);
+
+  const hedge = new THREE.Color(.49,.59,.49);
+  for(let i=0;i<900;i++) {
+    spray(new THREE.Vector3(0,.348,-i*.24),.301+random()*.07,hedge,.62+random()*.53);
+  }
+  const tuft = new THREE.PlaneGeometry(2,2,3,3);
+  const pos = tuft.attributes.position;
+  for(let i=0;i<pos.count;i++) pos.setZ(i,.24*(1-pos.getX(i)**2-pos.getY(i)**2));
+  tuft.computeVertexNormals();
+  const leaves = new THREE.MeshLambertMaterial({
+    map:foliageMap(random),side:THREE.DoubleSide,alphaTest:.27,alphaToCoverage:true
+  });
+  leaves.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 world = cameraPosition - vViewPosition * mat3(viewMatrix);
+      float lampX = world.x < 0. ? -10.96 : (world.x < 14.08 ? 9.6 : 18.56);
+      vec3 lamp = vec3(lampX-world.x,6.15-world.y,11.-mod(world.z+26.,22.));
+      float glow = 5./(2.4+dot(lamp,lamp));
+      outgoingLight += diffuseColor.rgb * (vec3(.065,.083,.102) + vec3(1.,.55,.19)*glow);
+      #include <opaque_fragment>
+    `);
+  };
+  const canopy = new THREE.InstancedMesh(tuft,leaves,foliage.length);
+  foliage.forEach(([matrix,color],i)=>{
+    canopy.setMatrixAt(i,matrix);
+    canopy.setColorAt(i,color);
+  });
+  scene.add(canopy);
 }
 
 function stopDisplays(scene, stops) {
@@ -331,7 +432,8 @@ function avenues(scene, random, {box,beam}) {
     for(let z=0;z>-238;z-=2) box(x,.245,z,9.6,.01,.024,steel);
     for(let j=-4;j<5;j++) box(x+j,.245,-122,.018,.01,268,steel);
     box(x+Math.sign(x)*6,.09,-122,10,.17,268,slate);
-    for(let z=-24;z>-230;z-=36) {
+    for(const distance of curbStops) {
+      const z = -distance;
       const curb = x-Math.sign(x)*3.9;
       box(curb,3.12,z,2.52,.284,7.87,silver);
       box(curb,3.269,z,2.34,.025,7.68,steel);
@@ -353,40 +455,7 @@ function avenues(scene, random, {box,beam}) {
     }
   }
   stopDisplays(scene,stops);
-
-  const foliage = [];
-  for(const [x,gap] of [[-13.45,8],[21.15,9],[11.03,13]]) {
-    for(let z=-8; z>-230; z-=gap) {
-      const small = x===11.03;
-      if (!small && Math.abs(z+24-36*Math.round((z+24)/36))<6) continue;
-      const h = small ? .7+random()*.46 : 1.9+random()*2.1;
-      box(x,.41,z,small?.88:1.84,.47,2.1,steel);
-      if(!small) pools.push([x,z,6.5,6.5,0x000413,.87]);
-      box(x,h/2,z,.14,h,.14,0x302d33);
-      for(let i=0;i<20;i++) {
-        const r = (.18+.19*random())*h;
-        foliage.push([x+(random()-.5)*h*.63,h+(random()-.25)*h*.57,z+(random()-.5)*h*.63,r]);
-      }
-      for(let i=0;i<6;i++) {
-        beam([x,h*.41,z],[x+(random()-.5)*.49*h,h*1.07,z+(random()-.5)*.49*h],.038,0x3d3835);
-      }
-    }
-  }
-  for(let i=0;i<900;i++) {
-    foliage.push([0,.348,-i*.24,.301+random()*.07]);
-  }
-  const bushes = new THREE.InstancedMesh(new THREE.PlaneGeometry(2,2),
-    new THREE.MeshLambertMaterial({map:foliageMap(random),side:THREE.DoubleSide,alphaTest:.27,alphaToCoverage:true}),foliage.length);
-  const obj = new THREE.Object3D();
-  foliage.forEach(([x,y,z,r],i)=>{
-    obj.position.set(x,y,z);
-    obj.rotation.set(-random()*.84,(random()-.5)*1.94,random()-.5);
-    obj.scale.set(r,1.08*r,r);
-    obj.updateMatrix();
-    bushes.setMatrixAt(i,obj.matrix);
-    bushes.setColorAt(i,new THREE.Color().setScalar(.28+random()*.55));
-  });
-  scene.add(bushes);
+  plantings(scene,random,box,pools);
 
   for(const x of [-12.39,11.03,19.99]) {
     const s = x<0 ? 1 : -1;
@@ -427,17 +496,42 @@ function avenues(scene, random, {box,beam}) {
     spill.setColorAt(i,new THREE.Color(c));
   });
   scene.add(spill);
-  for(const z of [-69,-142,-209]) {
+  const heads = [-9.95,-5.73,-2.2,2.84,5.84,8.865];
+  const bulbs = new THREE.InstancedMesh(new THREE.CircleGeometry(.106,12),
+    new THREE.MeshBasicMaterial(),crossings.length*heads.length*3);
+  const lens = new THREE.Matrix4();
+  let index = 0;
+  for(const distance of crossings) {
+    const z = -distance;
     box(0,5.75,z,22.19,.112,.134,steel);
     box(-11.04,2.87,z,.157,5.74,.157,steel);
-    for (const x of [-5.7,-2.2,8.52]) {
+    for (const x of heads) {
       box(x,5.38,z,.36,.96,.28,slate);
       for(let i=0;i<3;i++) {
-        const active = z===-142?i===0:i===2;
-        box(x,5.69-i*.31,z+.16,.201,.205,.07,active ? (i===0?red:0x35ffbf) : 0x182439,active?5:0);
+        box(x,5.819-i*.31,z+.18,.264,.026,.166,slate);
+        bulbs.setMatrixAt(index++,lens.makeTranslation(x,5.69-i*.31,z+.146));
       }
     }
   }
+  scene.add(bulbs);
+  const colors = {red:new THREE.Color(red),amber:new THREE.Color(0xffaa26),green:new THREE.Color(0x35ffbf)};
+  for (const color of Object.values(colors)) color.multiplyScalar(6);
+  const off = new THREE.Color(0x152130);
+  const previous = [];
+  return time => {
+    crossings.forEach((_,i)=>{
+      const active = signal(time,i);
+      if (previous[i]===active) return;
+      previous[i] = active;
+      let offset = i*heads.length*3;
+      for (let j=0;j<heads.length;j++) {
+        for (const name of ['red','amber','green']) {
+          bulbs.setColorAt(offset++,name===active ? colors[name] : off);
+        }
+      }
+      bulbs.instanceColor.needsUpdate = true;
+    });
+  };
 }
 
 export function buildCity(scene, noise) {
@@ -450,6 +544,7 @@ export function buildCity(scene, noise) {
   const parts = structures(scene,noise);
   district(scene,random,parts);
   viaducts(parts);
-  avenues(scene,random,parts);
+  const updateSignals = avenues(scene,random,parts);
   parts.finish();
+  return updateSignals;
 }

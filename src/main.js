@@ -5,6 +5,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { buildCity } from './city.js';
 import { createRoad } from './road.js';
 import { createTraffic, vehicleLayer } from './traffic.js';
+import { sunset } from './skyline.js';
 
 const canvas = document.querySelector('canvas');
 const status = document.querySelector('#status');
@@ -58,11 +59,12 @@ function createFilm(renderer, scene, camera) {
     type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter
   });
   const velocity = vehicleMotion(frame.depthTexture);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .23, .46, .79);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .21, .52, .84);
   const finish = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
       image: { value: frame.texture }, depth: { value: frame.depthTexture },
       motion: { value: motion.texture },
+      highlights: { value:bloom.renderTargetsVertical[1].texture },
       projection: { value:camera.projectionMatrixInverse }
     },
     depthTest: false,
@@ -75,7 +77,7 @@ function createFilm(renderer, scene, camera) {
       }`,
     fragmentShader: `
       varying vec2 vUv;
-      uniform sampler2D image, depth, motion;
+      uniform sampler2D image, depth, motion, highlights;
       uniform mat4 projection;
       vec3 unproject(vec2 uv) {
         vec4 p = projection * vec4(uv*2.-1.,textureLod(depth,uv,0.).x*2.-1.,1.);
@@ -120,18 +122,30 @@ function createFilm(renderer, scene, camera) {
         }
         return max(.28,1.-.167*ao);
       }
+      vec3 lensScatter() {
+        // Stretch only bright sources, using the existing quarter-scale bloom.
+        vec2 stepSize = vec2(1./float(textureSize(highlights,0).x),0.);
+        vec3 sum = vec3(0.);
+        for(int i=1;i<=4;i++) {
+          vec2 offset = stepSize*float(i*i)*.74;
+          vec3 pair = texture2D(highlights,vUv-offset).rgb+texture2D(highlights,vUv+offset).rgb;
+          sum += max(pair-.34,0.)/float(i);
+        }
+        return sum*vec3(.023,.028,.036);
+      }
       void main() {
         float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
         vec3 p = unproject(vUv);
         vec3 normal = normalize(cross(dFdx(p),dFdy(p)));
         vec3 c = motionBlur(-p.z);
         c *= occlusion(p,normal,grain);
+        c += lensScatter();
         // Cool skylight in the shadows, warmer practical lights above middle grey.
         float luma = dot(c,vec3(.2126,.7152,.0722));
-        c = mix(vec3(luma),c,.96);
-        c *= mix(vec3(.81,1.02,1.05),vec3(1.16,1.035,.90),smoothstep(.045,.55,luma));
+        c = mix(vec3(luma),c,.96-.18*smoothstep(1.2,4.,luma));
+        c *= mix(vec3(.77,1.,1.10),vec3(1.19,1.035,.87),smoothstep(.045,.53,luma));
         vec2 xy = vUv - .5;
-        c *= 1.01 - .84 * dot(xy,xy);
+        c *= 1.035 - .94 * dot(xy,xy);
         // Filmic toe and shoulder in linear light, before display encoding.
         c = c * (2.45*c+.055) / (c * (2.45*c+.68)+.245);
         c += vec3(.0015,.0024,.0038);
@@ -183,13 +197,14 @@ async function start() {
   camera.rotation.order = 'YXZ';
   scene.fog = new THREE.FogExp2(0xa3bacd, .00205);
   scene.add(new THREE.HemisphereLight(0xb6d8ff, 0x504655, 1.05));
-  const sun = new THREE.DirectionalLight(0xffdbb9, 1.65);
-  sun.position.set(-3, 5, -8);
+  const sun = new THREE.DirectionalLight(0xffce9f, 1.83);
+  sun.position.copy(sunset);
   scene.add(sun);
 
   const fleet = await new GLTFLoader().loadAsync('./fleet.glb');
   const noise = surfaceNoise();
-  buildCity(scene, noise);
+  const updateSignals = buildCity(scene, noise);
+  updateSignals(0);
 
   // Bake the actual skyline once for the polished paint, glass and metal.
   const environment = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
@@ -240,6 +255,7 @@ async function start() {
       rot.x = THREE.MathUtils.damp(rot.x, pitch, 12, dt);
       rot.y = THREE.MathUtils.damp(rot.y, yaw, 12, dt);
       if (!paused) time += dt;
+      updateSignals(time);
       updateTraffic(time);
       film.draw(paused ? 0 : dt);
       if (dirty) status.remove();

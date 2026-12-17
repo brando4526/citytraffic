@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 
+export const sunset = new THREE.Vector3(-.052,.194,-1).normalize();
+
 export function sky(scene, noise) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(960, 48, 32), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { noise: {value:noise} },
+    uniforms: { noise: {value:noise}, sunset: {value:sunset} },
     vertexShader: `
       varying vec3 ray;
       void main() {
@@ -13,10 +15,11 @@ export function sky(scene, noise) {
     fragmentShader: `
       varying vec3 ray;
       uniform sampler2D noise;
+      uniform vec3 sunset;
       void main() {
         vec3 d = normalize(ray);
         float t = clamp(d.y, 0., 1.);
-        float glow = pow(max(dot(d,normalize(vec3(-.16,.16,-1.))),0.),12.);
+        float glow = pow(max(dot(d,sunset),0.),12.);
         vec3 sky = mix(vec3(.009,.034,.105),vec3(.182,.39,.69),exp(-t*3.1));
         sky += (vec3(.34,.146,.092)+glow*vec3(1.48,.49,.135))*exp(-t*t*9.);
         // Project layered cirrus onto a high cloud deck, not the screen.
@@ -31,6 +34,10 @@ export function sky(scene, noise) {
         float veil = smoothstep(.42,.69,cloud)*smoothstep(.035,.24,t);
         vec3 rim = vec3(.61,.29,.19)*glow*exp(-t*t*3.);
         sky = mix(sky,sky*.42 + vec3(.049,.061,.086)+rim,veil);
+        float angle = length(d-sunset);
+        float disc = 1.-smoothstep(.004,.006,angle);
+        float halo = .24*exp(-angle*6.)+1.6*exp(-angle*34.);
+        sky += vec3(1.,.53,.25)*(disc*11.+halo)*(1.-veil*.76);
         sky *= 1. - .91*smoothstep(.0,.106,-d.y);
         gl_FragColor = vec4(sky,1.);
       }`
@@ -210,6 +217,7 @@ export function curtainWalls(scene, random) {
       rooms: { value: rooms },
       interiors: { value: interiors() },
       city: { value: skylineReflection(random, atlas) },
+      sunset: { value:sunset },
       haze: { value: scene.fog.color },
       density: { value: scene.fog.density }
     },
@@ -231,7 +239,7 @@ export function curtainWalls(scene, random) {
       varying vec3 world, n, style;
       varying vec4 pane;
       varying vec2 tile;
-      uniform vec3 haze;
+      uniform vec3 haze, sunset;
       uniform float density;
       uniform sampler2D offices, city, rooms, interiors;
       vec4 surface(float face, float row, vec2 uv, float lod) {
@@ -289,7 +297,7 @@ export function curtainWalls(scene, random) {
         lookup += bow*vec2(.0013,.006)*(1.-smoothstep(.035,.12,fwidth(tile.x)));
         vec3 reflected = texture2D(city,lookup).rgb;
         vec3 sky = mix(vec3(.37,.55,.74), vec3(.076,.17,.34), height);
-        float dusk = pow(max(dot(reflection,normalize(vec3(-.16,.16,-1.))),0.),8.);
+        float dusk = pow(max(dot(reflection,sunset),0.),8.);
         sky += vec3(.88,.32,.11)*dusk;
         vec3 tint = mix(vec3(.006,.012,.029),vec3(.012,.032,.055),style.x);
         vec3 glass = tint * (.38+facet) + reflected * sky * (.23 + fresnel*.61) * style.y;
@@ -320,8 +328,12 @@ export function curtainWalls(scene, random) {
         if (!shop) c *= mix(reveal,1.,smoothstep(.04,.17,footprint));
         c *= mix(.48,1.,smoothstep(0.,20.,world.y));
         float d = length(world - cameraPosition)*density;
-        float mist = d*d*(.64+.68*exp(-world.y*.025));
+        float mist = d*d*(.61+.87*exp(-world.y*.025));
         vec3 horizon = haze + vec3(.29,.10,.025)*exp(-ray.y*ray.y*9.);
+        // Backlit haze softens the distant tower edges, not the foreground.
+        float scatter = exp(-length(ray-sunset)*5.6);
+        horizon += vec3(.98,.37,.101)*scatter;
+        c += vec3(.18,.069,.028)*scatter*smoothstep(.04,.45,d);
         gl_FragColor = vec4(mix(c,horizon,1.-exp(-mist)),1.);
       }`
   });
