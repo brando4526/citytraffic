@@ -201,7 +201,7 @@ async function start() {
   sun.position.copy(sunset);
   scene.add(sun);
 
-  const fleet = await new GLTFLoader().loadAsync('./fleet.glb');
+  const fleet = await new GLTFLoader().loadAsync(new URL('./fleet.glb', import.meta.url).href);
   const noise = surfaceNoise();
   const updateSignals = buildCity(scene, noise);
   updateSignals(0);

@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-const directory = new URL('../public/', import.meta.url);
+const directory = new URL('../src/', import.meta.url);
 await mkdir(directory, { recursive: true });
 const output = fileURLToPath(new URL('fleet.glb', directory));
 const script = await readFile(new URL('fleet.py', import.meta.url), 'utf8');
